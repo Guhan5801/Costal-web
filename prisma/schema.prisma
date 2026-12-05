@@ -1,0 +1,337 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+}
+
+enum WholesaleStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  PROCESSING
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+  REFUND_REQUESTED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum ReturnRequestStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id               String            @id @default(cuid())
+  phone            String            @unique
+  name             String?
+  role             UserRole          @default(CUSTOMER)
+  wholesaleStatus  WholesaleStatus   @default(NONE)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  addresses        Address[]
+  orders           Order[]
+  wishlist         WishlistItem[]
+  carts            Cart[]
+  wholesaleProfile WholesaleProfile?
+}
+
+model OtpChallenge {
+  id         String    @id @default(cuid())
+  phone      String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  sentAt     DateTime  @default(now())
+  consumedAt DateTime?
+  ipHash     String?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model OtpRateLimit {
+  key             String    @id
+  windowStartedAt DateTime
+  requestCount    Int       @default(0)
+  blockedUntil    DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String?
+  fullName  String
+  phone     String
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  country   String   @default("IN")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Product {
+  id               String           @id @default(cuid())
+  slug             String           @unique
+  name             String
+  description      String
+  categorySlug     String
+  retailPricePaise Int
+  badge            String
+  image            String
+  published        Boolean          @default(false)
+  licenseVerified  Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  variants         ProductVariant[]
+  media            ProductMedia[]
+  wishlistItems    WishlistItem[]
+  orderItems       OrderItem[]
+  cartItems        CartItem[]
+  wholesalePrices  WholesalePrice[]
+
+  @@index([categorySlug, published])
+}
+
+model ProductVariant {
+  id                   String      @id @default(cuid())
+  productId            String
+  sku                  String      @unique
+  label                String
+  options              Json?
+  stock                Int         @default(0)
+  priceAdjustmentPaise Int         @default(0)
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+  product              Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems            CartItem[]
+  orderItems           OrderItem[]
+
+  @@index([productId])
+}
+
+model ProductMedia {
+  id        String   @id @default(cuid())
+  productId String
+  url       String
+  alt       String
+  kind      String   @default("IMAGE")
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+}
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+}
+
+model Cart {
+  id         String     @id @default(cuid())
+  userId     String?    @unique
+  sessionKey String?    @unique
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  user       User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items      CartItem[]
+
+  @@index([userId])
+}
+
+model CartItem {
+  id               String          @id @default(cuid())
+  cartId           String
+  productId        String
+  variantId        String?
+  quantity         Int             @default(1)
+  configuration    Json?
+  configurationKey String          @default("")
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  cart             Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product          Product         @relation(fields: [productId], references: [id])
+  variant          ProductVariant? @relation(fields: [variantId], references: [id])
+
+  @@unique([cartId, productId, configurationKey])
+  @@index([productId])
+}
+
+model Order {
+  id               String          @id @default(cuid())
+  userId           String
+  orderNumber      String          @unique
+  checkoutKey      String          @unique
+  status           OrderStatus     @default(PENDING_PAYMENT)
+  paymentStatus    PaymentStatus   @default(CREATED)
+  subtotalPaise    Int
+  shippingPaise    Int             @default(0)
+  totalPaise       Int
+  addressSnapshot  Json
+  dispatchEstimate String          @default("5-6 days")
+  channel          String          @default("RETAIL")
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  user             User            @relation(fields: [userId], references: [id])
+  items            OrderItem[]
+  payments         Payment[]
+  returnRequests   ReturnRequest[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  id              String          @id @default(cuid())
+  orderId         String
+  productId       String?
+  variantId       String?
+  productSnapshot Json
+  configuration   Json?
+  quantity        Int
+  unitPricePaise  Int
+  order           Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product         Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant         ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  splitGift       SplitGift?
+
+  @@index([orderId])
+}
+
+model Payment {
+  id                String                @id @default(cuid())
+  orderId           String
+  provider          String                @default("RAZORPAY")
+  status            PaymentStatus         @default(CREATED)
+  amountPaise       Int
+  razorpayOrderId   String?               @unique
+  razorpayPaymentId String?               @unique
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  order             Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  webhookEvents     PaymentWebhookEvent[]
+
+  @@index([orderId, status])
+}
+
+model PaymentWebhookEvent {
+  id          String    @id @default(cuid())
+  eventId     String    @unique
+  eventType   String
+  paymentId   String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  payloadHash String
+  payment     Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+}
+
+model WholesaleProfile {
+  id              String          @id @default(cuid())
+  userId          String          @unique
+  businessName    String
+  taxId           String?
+  approvalStatus  WholesaleStatus @default(PENDING)
+  minimumQuantity Int             @default(20)
+  reviewedAt      DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model WholesalePrice {
+  id              String   @id @default(cuid())
+  productId       String
+  minimumQuantity Int
+  unitPricePaise  Int
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, minimumQuantity])
+}
+
+model ReturnRequest {
+  id                   String              @id @default(cuid())
+  orderId              String              @unique
+  reason               String
+  openingVideoPublicId String
+  openingVideoFormat   String
+  status               ReturnRequestStatus @default(SUBMITTED)
+  requestedAt          DateTime            @default(now())
+  reviewedAt           DateTime?
+  order                Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([requestedAt])
+}
+
+model SplitGift {
+  id                 String    @id @default(cuid())
+  orderItemId        String    @unique
+  tokenHash          String    @unique
+  tokenEncrypted     String
+  firstRecipient     Json
+  secondRecipient    Json
+  firstMessage       String?
+  secondMessage      String?
+  extraShippingPaise Int       @default(0)
+  claimedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  orderItem          OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+}
+
+model AdminLoginThrottle {
+  key             String    @id
+  windowStartedAt DateTime
+  failedAttempts  Int       @default(0)
+  blockedUntil    DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+model AdminAuditLog {
+  id          String   @id @default(cuid())
+  adminUserId String?
+  action      String
+  entity      String
+  entityId    String?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([adminUserId, createdAt])
+}

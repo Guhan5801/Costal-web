@@ -1,69 +1,150 @@
 import Image from "next/image";
+import Link from "next/link";
+import { ProductCard } from "@/components/product-card";
+import { MotionEntrance } from "@/components/motion-entrance";
+import { SiteFooter } from "@/components/site-footer";
+import { SiteHeader } from "@/components/site-header";
+import { categories } from "@/lib/catalog";
+import { getCatalogProducts } from "@/lib/catalog-data";
 
-export default function Home() {
+export default async function Home() {
+  const catalogue = await getCatalogProducts();
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
+    <>
+      <SiteHeader />
+      <main>
+        <section className="hero-shell">
+          <MotionEntrance className="hero-copy">
+            <p className="eyebrow">Little things, big joy</p>
+            <h1>
+              If you love it,
+              <br />
+              <span>buy it.</span>
+            </h1>
+            <p className="hero-description">
+              Tiny charms for the things you take everywhere. Pick your
+              favourite, make it yours, and let your phone have a little fun.
+            </p>
+            <div className="hero-actions">
+              <Link className="button button-primary" href="/shop">
+                Shop all charms <span aria-hidden="true">↗</span>
+              </Link>
+              <span className="hero-note">Made with love in India ♡</span>
+            </div>
+          </MotionEntrance>
+          <MotionEntrance className="hero-art" delay={0.12}>
+            <div className="hero-art-wash" />
             <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+              src="/images/hero-charms.svg"
+              alt="Colourful phone charms and beads on a soft pink background"
+              fill
+              priority
+              sizes="(max-width: 760px) 100vw, 52vw"
+              className="hero-image"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+            <div className="hero-sticker" aria-hidden="true">
+              <span>your<br />new<br />favourite</span>
+              <span className="sticker-heart">♡</span>
+            </div>
+            <div className="floating-note">
+              <span className="floating-note-icon" aria-hidden="true">✿</span>
+              <span>your phone,<br />but cuter</span>
+            </div>
+          </MotionEntrance>
+        </section>
+
+        <section className="dispatch-strip" aria-label="Shipping information">
+          <span>Dispatch in 5-6 days</span>
+          <span aria-hidden="true">✳</span>
+          <span>Prepaid orders only</span>
+          <span aria-hidden="true">✳</span>
+          <span>Thoughtful little details</span>
+        </section>
+
+        <section className="section-wrap category-section">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Find your kind of cute</p>
+              <h2>Shop by mood</h2>
+            </div>
+            <Link href="/shop" className="text-link">See everything <span aria-hidden="true">→</span></Link>
+          </div>
+          <div className="category-grid">
+            {categories.map((category) => (
+              <Link
+                className={`category-card category-${category.theme}`}
+                href={`/shop?category=${category.slug}`}
+                key={category.slug}
+              >
+                <span className="category-symbol" aria-hidden="true">{category.symbol}</span>
+                <span className="category-name">{category.name}</span>
+                <span className="category-arrow" aria-hidden="true">↗</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        <section className="featured-section">
+          <div className="section-wrap">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">A few little favourites</p>
+                <h2>Made to make you smile</h2>
+              </div>
+              <Link href="/shop" className="text-link">Shop the collection <span aria-hidden="true">→</span></Link>
+            </div>
+            <div className="product-grid">
+              {catalogue.slice(0, 4).map((product, index) => (
+                <ProductCard key={product.slug} product={product} index={index} />
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="blessing-teaser section-wrap">
+          <div className="blessing-art" aria-hidden="true">
+            <span>ॐ</span>
+            <span className="blessing-sparkle">✧</span>
+          </div>
+          <div className="blessing-copy">
+            <p className="eyebrow">A little moment of calm</p>
+            <h2>Carry a little blessing.</h2>
+            <p>
+              Thoughtful devotional charms, chosen with care and made to bring
+              a gentle reminder of what matters close to you.
+            </p>
+            <Link href="/shop?category=devotional" className="button button-outline">
+              Explore the collection <span aria-hidden="true">↗</span>
+            </Link>
+          </div>
+          <span className="blessing-flower" aria-hidden="true">✿</span>
+        </section>
+
+        <section className="studio-links-section section-wrap">
+          <div className="section-heading">
+            <div><p className="eyebrow">A little more Coastal fun</p><h2>Play your way.</h2></div>
+          </div>
+          <div className="studio-link-grid">
+            <Link href="/build-a-charm"><span aria-hidden="true">✿</span><strong>Build-a-Charm</strong><small>Pick every tiny detail.</small><b aria-hidden="true">↗</b></Link>
+            <Link href="/dangle-studio"><span aria-hidden="true">↝</span><strong>Dangle Studio</strong><small>Give your charm a swing.</small><b aria-hidden="true">↗</b></Link>
+            <Link href="/charm-match"><span aria-hidden="true">♡</span><strong>Charm Match</strong><small>Three questions to your match.</small><b aria-hidden="true">↗</b></Link>
+            <Link href="/reels"><span aria-hidden="true">▷</span><strong>Reel-to-Cart</strong><small>Scroll a little, shop a little.</small><b aria-hidden="true">↗</b></Link>
+          </div>
+        </section>
+
+        <section className="newsletter-band">
+          <div className="newsletter-inner">
+            <span className="newsletter-star" aria-hidden="true">✳</span>
+            <div>
+              <p className="eyebrow">Good things are on the way</p>
+              <h2>Stay in the charm loop.</h2>
+            </div>
+            <p>New drops, happy little finds, and lots of love from Coastal.</p>
+            <Link className="button button-light" href="/shop">Find your charm</Link>
+          </div>
+        </section>
       </main>
-    </div>
+      <SiteFooter />
+    </>
   );
 }

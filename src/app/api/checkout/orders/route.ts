@@ -1,0 +1,203 @@
+import { randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { requireCustomer } from "@/lib/customer-auth";
+import { isSameOriginRequest } from "@/lib/http";
+import { createRazorpayOrder } from "@/lib/razorpay";
+import { buildCharmConfigurationSchema, calculateCartUnitPrice, getBuildCharmSummary } from "@/lib/build-a-charm";
+import { createGiftToken } from "@/lib/split-gift-token";
+
+const addressSchema = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  phone: z.string().trim().regex(/^\+?91[6-9]\d{9}$/),
+  line1: z.string().trim().min(5).max(160),
+  line2: z.string().trim().max(160).optional().default(""),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(80),
+  pincode: z.string().trim().regex(/^\d{6}$/),
+});
+const checkoutSchema = z.object({
+  checkoutKey: z.string().uuid(),
+  address: addressSchema,
+  splitGift: z.object({
+    secondRecipient: addressSchema,
+    firstMessage: z.string().trim().max(240).optional().default(""),
+    secondMessage: z.string().trim().max(240).optional().default(""),
+  }).optional(),
+});
+
+function orderNumber() {
+  return `CST${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString("hex").toUpperCase()}`;
+}
+
+export async function POST(request: Request) {
+  if (!(await isSameOriginRequest(request))) {
+    return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
+  }
+  const customer = await requireCustomer();
+  if (!customer) return NextResponse.json({ error: "authentication_required" }, { status: 401 });
+  if (!process.env.DATABASE_URL) return NextResponse.json({ error: "database_not_configured" }, { status: 503 });
+  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+    return NextResponse.json({ error: "payments_not_configured" }, { status: 503 });
+  }
+
+  const parsed = checkoutSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: "invalid_checkout_details" }, { status: 400 });
+  const { address, checkoutKey, splitGift } = parsed.data;
+  if (splitGift && (!process.env.COASTAL_GIFT_LINK_SECRET || process.env.COASTAL_GIFT_LINK_SECRET.length < 32)) {
+    return NextResponse.json({ error: "gift_links_not_configured" }, { status: 503 });
+  }
+
+  let order = await prisma.order.findUnique({
+    where: { checkoutKey },
+    include: { payments: true, user: { select: { name: true, phone: true } } },
+  });
+  if (order && order.userId !== customer.id) {
+    return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
+  }
+
+  if (!order) {
+    const cart = await prisma.cart.findUnique({
+      where: { userId: customer.id },
+      include: {
+        items: {
+          include: { product: true, variant: true },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+    });
+    const purchasableItems = cart?.items.filter((item) =>
+      item.product.published
+      && (item.product.categorySlug !== "cartoon-and-fan" || item.product.licenseVerified),
+    ) ?? [];
+    if (!purchasableItems.length) return NextResponse.json({ error: "cart_empty" }, { status: 400 });
+    if (purchasableItems.length !== cart?.items.length) {
+      return NextResponse.json({ error: "cart_contains_unavailable_items" }, { status: 409 });
+    }
+    const pairItems = purchasableItems.filter((item) => item.product.categorySlug === "pairs-and-bff");
+    if (splitGift && (pairItems.length !== 1 || pairItems[0].quantity !== 1)) {
+      return NextResponse.json({ error: "split_gift_requires_one_pair" }, { status: 400 });
+    }
+
+    const lineItems = purchasableItems.map((item) => ({
+      item,
+      unitPricePaise: calculateCartUnitPrice({
+        productSlug: item.product.slug,
+        retailPricePaise: item.product.retailPricePaise,
+        variantPriceAdjustmentPaise: item.variant?.priceAdjustmentPaise ?? 0,
+        configuration: item.configuration,
+      }),
+    }));
+    const subtotalPaise = lineItems.reduce((total, line) => total + line.unitPricePaise * line.item.quantity, 0);
+    if (!Number.isSafeInteger(subtotalPaise) || subtotalPaise < 100) {
+      return NextResponse.json({ error: "invalid_order_total" }, { status: 400 });
+    }
+
+    try {
+      order = await prisma.order.create({
+        data: {
+          userId: customer.id,
+          orderNumber: orderNumber(),
+          checkoutKey,
+          status: "PENDING_PAYMENT",
+          paymentStatus: "CREATED",
+          subtotalPaise,
+          shippingPaise: 0,
+          totalPaise: subtotalPaise,
+          addressSnapshot: { ...address, country: "IN" },
+          dispatchEstimate: "5-6 days",
+          items: {
+            create: lineItems.map(({ item, unitPricePaise }) => {
+              const isSplitPair = splitGift && item.product.categorySlug === "pairs-and-bff";
+              const giftToken = isSplitPair ? createGiftToken() : null;
+              return {
+                productId: item.productId,
+                variantId: item.variantId,
+                productSnapshot: {
+                  name: item.product.slug === "build-a-charm" ? "Build-a-Charm" : item.product.name,
+                  slug: item.product.slug,
+                  image: item.product.image,
+                  variant: item.product.slug === "build-a-charm" && item.configuration
+                    ? getBuildCharmSummary(item.configuration)
+                    : item.variant?.label ?? null,
+                },
+                configuration: item.product.slug === "build-a-charm"
+                  ? buildCharmConfigurationSchema.parse(item.configuration)
+                  : Prisma.DbNull,
+                quantity: item.quantity,
+                unitPricePaise,
+                ...(isSplitPair && giftToken && splitGift ? {
+                  splitGift: {
+                    create: {
+                      tokenHash: giftToken.tokenHash,
+                      tokenEncrypted: giftToken.tokenEncrypted,
+                      firstRecipient: address,
+                      secondRecipient: splitGift.secondRecipient,
+                      firstMessage: splitGift.firstMessage || null,
+                      secondMessage: splitGift.secondMessage || null,
+                      extraShippingPaise: 0,
+                    },
+                  },
+                } : {}),
+              };
+            }),
+          },
+          payments: { create: { amountPaise: subtotalPaise } },
+        },
+        include: { payments: true, user: { select: { name: true, phone: true } } },
+      });
+    } catch (error) {
+      const existing = await prisma.order.findUnique({
+        where: { checkoutKey },
+        include: { payments: true, user: { select: { name: true, phone: true } } },
+      });
+      if (!existing) throw error;
+      if (existing.userId !== customer.id) {
+        return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
+      }
+      order = existing;
+    }
+  }
+
+  if (!order) throw new Error("Checkout order creation completed without returning an order.");
+  if (order.status !== "PENDING_PAYMENT") {
+    return NextResponse.json({ error: "order_already_paid" }, { status: 409 });
+  }
+
+  let payment = order.payments[0];
+  if (!payment) {
+    payment = await prisma.payment.create({
+      data: { orderId: order.id, amountPaise: order.totalPaise },
+    });
+  }
+  if (!payment.razorpayOrderId) {
+    try {
+      const razorpayOrder = await createRazorpayOrder({
+        amountPaise: order.totalPaise,
+        receipt: order.orderNumber,
+        notes: { coastalOrderId: order.id, orderNumber: order.orderNumber },
+      });
+      if (razorpayOrder.amount !== order.totalPaise || razorpayOrder.currency !== "INR") {
+        throw new Error("Razorpay returned an order with an unexpected amount or currency.");
+      }
+      payment = await prisma.payment.update({
+        where: { id: payment.id },
+        data: { razorpayOrderId: razorpayOrder.id, status: "CREATED" },
+      });
+    } catch (error) {
+      console.error("Razorpay order creation failed:", error instanceof Error ? error.message : "unknown provider error");
+      return NextResponse.json({ error: "payment_order_creation_failed" }, { status: 502 });
+    }
+  }
+
+  return NextResponse.json({
+    orderNumber: order.orderNumber,
+    amountPaise: order.totalPaise,
+    razorpayOrderId: payment.razorpayOrderId,
+    keyId: process.env.RAZORPAY_KEY_ID,
+    customerName: customer.name,
+    customerPhone: customer.phone,
+  });
+}

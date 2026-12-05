@@ -1,0 +1,373 @@
+"use server";
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { prisma } from "@/lib/db";
+import { requireAdmin } from "@/lib/admin-auth";
+import { CategorySlug } from "@/lib/product-validation";
+
+const ADMIN_COOKIE = "coastal_admin";
+const SESSION_TTL_SECONDS = 60 * 60 * 8;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_LIMIT = 5;
+
+function safeEqual(left: string, right: string) {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  return leftBuffer.length === rightBuffer.length && timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+function getSessionSecret() {
+  const secret = process.env.COASTAL_SESSION_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("COASTAL_SESSION_SECRET must be set to at least 32 characters.");
+  }
+  return secret;
+}
+
+async function getLoginKey() {
+  const requestHeaders = await headers();
+  const forwardedFor = requestHeaders.get("x-forwarded-for");
+  const address = forwardedFor?.split(",")[0]?.trim() || requestHeaders.get("x-real-ip") || "unknown";
+  return createHmac("sha256", getSessionSecret()).update(address).digest("hex");
+}
+
+async function consumeAdminLoginAttempt() {
+  const key = await getLoginKey();
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - LOGIN_WINDOW_MS);
+  const blockedUntil = new Date(now.getTime() + LOGIN_WINDOW_MS);
+  const [attempt] = await prisma.$queryRaw<Array<{ failedAttempts: number }>>`
+    INSERT INTO "AdminLoginThrottle" ("key", "windowStartedAt", "failedAttempts", "blockedUntil", "updatedAt")
+    VALUES (${key}, ${now}, 1, NULL, ${now})
+    ON CONFLICT ("key") DO UPDATE SET
+      "failedAttempts" = CASE
+        WHEN "AdminLoginThrottle"."windowStartedAt" <= ${cutoff} THEN 1
+        ELSE "AdminLoginThrottle"."failedAttempts" + 1
+      END,
+      "windowStartedAt" = CASE
+        WHEN "AdminLoginThrottle"."windowStartedAt" <= ${cutoff} THEN ${now}
+        ELSE "AdminLoginThrottle"."windowStartedAt"
+      END,
+      "blockedUntil" = CASE
+        WHEN "AdminLoginThrottle"."windowStartedAt" <= ${cutoff} THEN NULL
+        WHEN "AdminLoginThrottle"."failedAttempts" + 1 >= ${LOGIN_LIMIT} THEN ${blockedUntil}
+        ELSE "AdminLoginThrottle"."blockedUntil"
+      END,
+      "updatedAt" = ${now}
+    RETURNING "failedAttempts"
+  `;
+  return attempt.failedAttempts;
+}
+
+export async function loginAdmin(formData: FormData) {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("Set DATABASE_URL and run the database migration before enabling admin sign-in.");
+  }
+  const expectedPassword = process.env.COASTAL_ADMIN_PASSWORD;
+  if (!expectedPassword || expectedPassword.length < 12) {
+    throw new Error("Set COASTAL_ADMIN_PASSWORD to at least 12 characters before enabling admin access.");
+  }
+  const key = await getLoginKey();
+  const attempts = await consumeAdminLoginAttempt();
+  if (attempts > LOGIN_LIMIT) redirect("/admin/login?error=rate-limited");
+
+  const password = formData.get("password");
+  if (typeof password !== "string" || password.length < 12 || password.length > 256) {
+    redirect("/admin/login?error=invalid");
+  }
+  if (!safeEqual(password, expectedPassword)) {
+    redirect("/admin/login?error=invalid");
+  }
+
+  const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
+  const payload = `admin:${expiresAt}`;
+  const signature = createHmac("sha256", getSessionSecret()).update(payload).digest("base64url");
+  const cookieStore = await cookies();
+  cookieStore.set(ADMIN_COOKIE, `${Buffer.from(payload).toString("base64url")}.${signature}`, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  });
+  await prisma.adminLoginThrottle.deleteMany({ where: { key } });
+  redirect("/admin");
+}
+
+export async function logoutAdmin() {
+  const cookieStore = await cookies();
+  cookieStore.delete(ADMIN_COOKIE);
+  redirect("/admin/login");
+}
+
+const productFormSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().min(10).max(600),
+  categorySlug: CategorySlug,
+  price: z.coerce.number().finite().min(1).max(100000),
+  image: z.string().trim().min(1).max(500),
+  badge: z.string().trim().min(2).max(32),
+  licenseVerified: z.boolean(),
+});
+
+function createSlug(value: string) {
+  return value
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 70);
+}
+
+function validateImagePath(value: string) {
+  if (value.startsWith("/images/") && !value.includes("..")) return value;
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:" || parsed.hostname !== "res.cloudinary.com") {
+    throw new Error("Product images must be local /images/ assets or HTTPS Cloudinary URLs.");
+  }
+  return parsed.toString();
+}
+
+export async function createProduct(formData: FormData) {
+  await requireAdmin();
+  const values = productFormSchema.parse({
+    name: formData.get("name"),
+    description: formData.get("description"),
+    categorySlug: formData.get("categorySlug"),
+    price: formData.get("price"),
+    image: formData.get("image"),
+    badge: formData.get("badge"),
+    licenseVerified: formData.get("licenseVerified") === "on",
+  });
+  if (values.categorySlug === "cartoon-and-fan" && !values.licenseVerified) {
+    throw new Error("Cartoon & Fan products require verified licensing before publication.");
+  }
+  const image = validateImagePath(values.image);
+  const slug = createSlug(values.name);
+  if (!slug) throw new Error("Product name must include at least one letter or number.");
+
+  await prisma.$transaction(async (transaction) => {
+    const product = await transaction.product.create({
+      data: {
+        slug,
+        name: values.name,
+        description: values.description,
+        categorySlug: values.categorySlug,
+        retailPricePaise: Math.round(values.price * 100),
+        badge: values.badge,
+        image,
+        licenseVerified: values.licenseVerified,
+        published: true,
+      },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "PRODUCT_CREATED",
+        entity: "Product",
+        entityId: product.id,
+        metadata: { slug: product.slug, name: product.name },
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/shop");
+  revalidatePath("/admin");
+}
+
+export async function updateProduct(formData: FormData) {
+  await requireAdmin();
+  const productId = z.string().cuid().parse(formData.get("productId"));
+  const values = productFormSchema.parse({
+    name: formData.get("name"),
+    description: formData.get("description"),
+    categorySlug: formData.get("categorySlug"),
+    price: formData.get("price"),
+    image: formData.get("image"),
+    badge: formData.get("badge"),
+    licenseVerified: formData.get("licenseVerified") === "on",
+  });
+  if (values.categorySlug === "cartoon-and-fan" && !values.licenseVerified) {
+    throw new Error("Cartoon & Fan products require verified licensing before publication.");
+  }
+  const image = validateImagePath(values.image);
+  const slug = createSlug(values.name);
+  if (!slug) throw new Error("Product name must include at least one letter or number.");
+
+  await prisma.$transaction(async (transaction) => {
+    const product = await transaction.product.update({
+      where: { id: productId },
+      data: {
+        slug,
+        name: values.name,
+        description: values.description,
+        categorySlug: values.categorySlug,
+        retailPricePaise: Math.round(values.price * 100),
+        badge: values.badge,
+        image,
+        licenseVerified: values.licenseVerified,
+      },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "PRODUCT_UPDATED",
+        entity: "Product",
+        entityId: product.id,
+        metadata: { slug: product.slug, name: product.name },
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/shop");
+  revalidatePath("/admin");
+}
+
+export async function deleteProduct(formData: FormData) {
+  await requireAdmin();
+  const productId = z.string().cuid().parse(formData.get("productId"));
+  await prisma.$transaction(async (transaction) => {
+    const product = await transaction.product.delete({ where: { id: productId } });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "PRODUCT_DELETED",
+        entity: "Product",
+        entityId: product.id,
+        metadata: { slug: product.slug, name: product.name },
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/shop");
+  revalidatePath("/admin");
+}
+
+export async function reviewWholesaleApplication(formData: FormData) {
+  await requireAdmin();
+  const profileId = z.string().cuid().parse(formData.get("profileId"));
+  const decision = z.enum(["APPROVED", "REJECTED"]).parse(formData.get("decision"));
+  const profile = await prisma.wholesaleProfile.findUnique({
+    where: { id: profileId },
+    select: { id: true, userId: true, approvalStatus: true, businessName: true },
+  });
+  if (!profile || profile.approvalStatus !== "PENDING") {
+    throw new Error("Only pending wholesale applications can be reviewed.");
+  }
+
+  await prisma.$transaction(async (transaction) => {
+    await transaction.wholesaleProfile.update({
+      where: { id: profile.id },
+      data: { approvalStatus: decision, reviewedAt: new Date() },
+    });
+    await transaction.user.update({
+      where: { id: profile.userId },
+      data: { wholesaleStatus: decision },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: `WHOLESALE_${decision}`,
+        entity: "WholesaleProfile",
+        entityId: profile.id,
+        metadata: { businessName: profile.businessName },
+      },
+    });
+  });
+  revalidatePath("/admin/wholesale");
+  revalidatePath("/wholesale");
+}
+
+export async function saveWholesalePrice(formData: FormData) {
+  await requireAdmin();
+  const values = z.object({
+    productId: z.string().cuid(),
+    minimumQuantity: z.coerce.number().int().min(2).max(100_000),
+    unitPriceRupees: z.coerce.number().int().min(1).max(100_000),
+  }).parse({
+    productId: formData.get("productId"),
+    minimumQuantity: formData.get("minimumQuantity"),
+    unitPriceRupees: formData.get("unitPriceRupees"),
+  });
+  const product = await prisma.product.findUnique({
+    where: { id: values.productId },
+    select: { id: true, name: true, published: true },
+  });
+  if (!product?.published) throw new Error("Wholesale prices can only be set for published products.");
+
+  await prisma.$transaction(async (transaction) => {
+    const price = await transaction.wholesalePrice.upsert({
+      where: {
+        productId_minimumQuantity: {
+          productId: product.id,
+          minimumQuantity: values.minimumQuantity,
+        },
+      },
+      create: {
+        productId: product.id,
+        minimumQuantity: values.minimumQuantity,
+        unitPricePaise: values.unitPriceRupees * 100,
+      },
+      update: { unitPricePaise: values.unitPriceRupees * 100 },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "WHOLESALE_PRICE_SAVED",
+        entity: "WholesalePrice",
+        entityId: price.id,
+        metadata: { productName: product.name, minimumQuantity: values.minimumQuantity },
+      },
+    });
+  });
+  revalidatePath("/admin/wholesale");
+  revalidatePath("/wholesale");
+}
+
+export async function deleteWholesalePrice(formData: FormData) {
+  await requireAdmin();
+  const priceId = z.string().cuid().parse(formData.get("priceId"));
+  await prisma.$transaction(async (transaction) => {
+    const price = await transaction.wholesalePrice.delete({
+      where: { id: priceId },
+      select: { id: true, productId: true, minimumQuantity: true },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "WHOLESALE_PRICE_DELETED",
+        entity: "WholesalePrice",
+        entityId: price.id,
+        metadata: { productId: price.productId, minimumQuantity: price.minimumQuantity },
+      },
+    });
+  });
+  revalidatePath("/admin/wholesale");
+  revalidatePath("/wholesale");
+}
+
+export async function reviewReturnRequest(formData: FormData) {
+  await requireAdmin();
+  const values = z.object({
+    requestId: z.string().cuid(),
+    decision: z.enum(["APPROVED", "REJECTED"]),
+  }).parse({
+    requestId: formData.get("requestId"),
+    decision: formData.get("decision"),
+  });
+  await prisma.$transaction(async (transaction) => {
+    const reviewed = await transaction.returnRequest.updateMany({
+      where: { id: values.requestId, status: "SUBMITTED" },
+      data: { status: values.decision, reviewedAt: new Date() },
+    });
+    if (reviewed.count !== 1) throw new Error("Only submitted return requests can be reviewed.");
+    await transaction.adminAuditLog.create({
+      data: {
+        action: `RETURN_REQUEST_${values.decision}`,
+        entity: "ReturnRequest",
+        entityId: values.requestId,
+      },
+    });
+  });
+  revalidatePath("/admin/returns");
+  revalidatePath("/account");
+}

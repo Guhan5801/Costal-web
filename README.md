@@ -1,36 +1,92 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Coastal
 
-## Getting Started
+Coastal is a mobile-first phone charm storefront for India, built with the Next.js App Router, TypeScript, Tailwind CSS, Framer Motion, PostgreSQL, and Prisma.
 
-First, run the development server:
+## What is included
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- Original local SVG placeholder artwork and six product categories.
+- Responsive catalogue search, category filters, sorting, and product detail pages.
+- Admin product management with a signed, HTTP-only admin session, PostgreSQL-backed login throttling, and a licensing confirmation for Cartoon & Fan products.
+- Customer phone OTP login through MSG91, customer sessions, guest/customer carts, prepaid Razorpay checkout, and account order history.
+- Server-calculated order prices, Razorpay signature and payment verification, and signed, deduplicated webhook processing.
+- Wholesale applications with admin approval, admin-managed minimum quantities and rates, and pricing visible only to approved wholesale accounts.
+- Return/refund requests for captured orders with a required, server-validated opening video stored as an authenticated Cloudinary asset and reviewed by an admin.
+- Split-the-Pair gifting for one pair item, with two recipient addresses/messages, complimentary extra shipping, an encrypted private link token, and a payment-gated QR gift page.
+- Build-a-Charm with server-validated configuration and server-calculated component pricing; Dangle Studio uses draggable spring motion, Charm Match asks three questions, and Reel-to-Cart uses original placeholder artwork until real clips are provided.
+- A calm Blessing Corner page for devotional products.
+- Checkout is prepaid only. Orders show dispatch in 5-6 days. Shipping is complimentary (₹0).
+
+## Run locally
+
+```powershell
+npm install
+Copy-Item .env.example .env
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Set `DATABASE_URL`, `COASTAL_ADMIN_PASSWORD` (at least 12 characters), `COASTAL_SESSION_SECRET` and `COASTAL_GIFT_LINK_SECRET` (each at least 32 characters), and `NEXT_PUBLIC_SITE_URL` in `.env`. Create a PostgreSQL database, then initialize it and load the sample products:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```powershell
+npm run db:generate
+npm run db:migrate -- --name init
+npm run db:seed
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Visit `http://localhost:3000`; the interactive pages are `/build-a-charm`, `/dangle-studio`, `/charm-match`, `/reels`, and `/blessings`. Customer login is at `/login`, wholesale applications/prices at `/wholesale`, and product administration at `/admin/login`. Admins review orders at `/admin/orders`, buyers at `/admin/wholesale`, and return requests at `/admin/returns`. Cart and catalogue browsing work without provider credentials. OTP, prepaid checkout, split-gift QR codes, and video uploads require the provider configuration below.
 
-## Learn More
+The development and production scripts use Next.js Webpack mode for reliable Windows native CSS-module resolution in this workspace.
 
-To learn more about Next.js, take a look at the following resources:
+## Customer login and prepaid checkout
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Add these server-side values to `.env` to enable OTP and Razorpay test checkout:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Variable | Purpose |
+| --- | --- |
+| `MSG91_AUTH_KEY` | MSG91 authentication key |
+| `MSG91_TEMPLATE_ID` | MSG91 Flow template configured for the six-digit Coastal OTP |
+| `MSG91_SENDER_ID` | Approved sender ID |
+| `MSG91_OTP_VARIABLE` | OTP template variable; defaults to `OTP` |
+| `RAZORPAY_KEY_ID` | Razorpay key ID (use test credentials during development) |
+| `RAZORPAY_KEY_SECRET` | Server-side Razorpay API and checkout signature verification |
+| `RAZORPAY_WEBHOOK_SECRET` | Separate secret configured for the Razorpay webhook |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name for private return-video storage |
+| `CLOUDINARY_API_KEY` | Server-side Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Server-only Cloudinary API secret |
+| `COASTAL_GIFT_LINK_SECRET` | Separate 32+ character server secret used to encrypt private split-gift link tokens |
+| `NEXT_PUBLIC_SITE_URL` | Canonical storefront origin used to generate gift links (for example `https://coastal.example`) |
 
-## Deploy on Vercel
+Confirm the MSG91 Flow request format and template variable using the merchant account before enabling OTP delivery. Never expose provider secrets in client-side variables.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The checkout uses complimentary shipping. The customer and server both display/calculate ₹0 shipping, including split-pair gifts.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Wholesale applicants sign in with OTP and provide a business name; GSTIN is optional. Only an admin can approve applicants or set wholesale prices/minimum quantities. Approved prices are rendered only for approved customer sessions.
+
+Return requests are available for captured orders and require a video in MP4, WebM, or QuickTime format, up to 4 MB. The server checks the file signature and size, uploads it to Cloudinary as an authenticated asset, and only exposes a short-lived private download link in the admin review page. Configure Cloudinary before accepting return requests.
+
+## Vercel deployment
+
+1. Import the repository into Vercel and keep the repository root as the project root. Vercel can use the existing Next.js build configuration; migrations are not run automatically during the build.
+2. Provision a production PostgreSQL database and set `DATABASE_URL` in the Vercel Production environment. Use the provider's recommended pooled URL for application traffic where applicable.
+3. Configure `COASTAL_SESSION_SECRET`, `COASTAL_GIFT_LINK_SECRET`, `COASTAL_ADMIN_PASSWORD`, MSG91, Razorpay, and Cloudinary variables in Vercel Project Settings → Environment Variables. Keep secrets server-only and separate Preview/Test credentials from Production/Live credentials.
+   Set `NEXT_PUBLIC_SITE_URL` to the canonical production HTTPS domain so split-gift QR codes point to the deployed store.
+4. Apply migrations from a trusted environment with the production database URL before the first deployment and after schema changes:
+
+   ```powershell
+   npm run db:deploy
+   ```
+
+   If the database provider requires a direct connection for schema changes, use its direct migration URL for this command rather than a pooled URL.
+5. In Razorpay, register `https://YOUR-DOMAIN/api/webhooks/razorpay`, select `payment.captured` and `payment.failed`, and set the matching signing secret as `RAZORPAY_WEBHOOK_SECRET` in Vercel. Use the test webhook and test API keys before enabling live payments.
+6. Configure an approved MSG91 Flow template and sender for the production account, then send and verify a test OTP. Confirm the provider's template variable matches `MSG91_OTP_VARIABLE`.
+7. Deploy, then test `/`, `/shop`, `/build-a-charm` pricing, `/dangle-studio`, `/charm-match`, `/reels`, `/blessings`, `/admin/login`, OTP login, a Razorpay test payment, the Razorpay webhook, split-gift checkout/QR access after captured payment, wholesale application/approval and price visibility, and a return request/video review. Confirm that gift pages reveal no delivery addresses. Add the custom domain only after these checks.
+
+Do not enable live checkout until the production database, payment webhook, OTP delivery, shipping policy, and order confirmation flow have all been verified. Actual OTP/payment/video-upload end-to-end testing requires merchant credentials and cannot be completed with placeholder environment values.
+
+## Validate
+
+```powershell
+npm run db:generate
+npm run lint
+npx tsc --noEmit
+npm run build
+```
