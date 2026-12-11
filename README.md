@@ -23,7 +23,7 @@ npm install
 Copy-Item .env.example .env
 ```
 
-Set `DATABASE_URL`, `COASTAL_ADMIN_PASSWORD` (at least 12 characters), `COASTAL_SESSION_SECRET` and `COASTAL_GIFT_LINK_SECRET` (each at least 32 characters), and `NEXT_PUBLIC_SITE_URL` in `.env`. Create a PostgreSQL database, then initialize it and load the sample products:
+Set `DATABASE_URL` and `DIRECT_URL` to your PostgreSQL connection strings, `COASTAL_ADMIN_PASSWORD` (at least 12 characters), `COASTAL_SESSION_SECRET` and `COASTAL_GIFT_LINK_SECRET` (each at least 32 characters), and `NEXT_PUBLIC_SITE_URL` in `.env`. `DATABASE_URL` is used by the app; `DIRECT_URL` is used by Prisma for migrations. For local PostgreSQL, both can use the same URL. Create a PostgreSQL database, then initialize it and load the sample products:
 
 ```powershell
 npm run db:generate
@@ -66,16 +66,15 @@ Return requests are available for captured orders and require a video in MP4, We
 ## Vercel deployment
 
 1. Import the repository into Vercel and keep the repository root as the project root. Vercel can use the existing Next.js build configuration; migrations are not run automatically during the build.
-2. Provision a production PostgreSQL database and set `DATABASE_URL` in the Vercel Production environment. Use the provider's recommended pooled URL for application traffic where applicable.
+2. Provision a production PostgreSQL database and set `DATABASE_URL` and `DIRECT_URL` in the Vercel Production environment. Use the provider's recommended pooled URL for `DATABASE_URL` application traffic, and a direct or session-mode URL for `DIRECT_URL` migrations.
 3. Configure `COASTAL_SESSION_SECRET`, `COASTAL_GIFT_LINK_SECRET`, `COASTAL_ADMIN_PASSWORD`, MSG91, Razorpay, and Cloudinary variables in Vercel Project Settings → Environment Variables. Keep secrets server-only and separate Preview/Test credentials from Production/Live credentials.
    Set `NEXT_PUBLIC_SITE_URL` to the canonical production HTTPS domain so split-gift QR codes point to the deployed store.
-4. Apply migrations from a trusted environment with the production database URL before the first deployment and after schema changes:
+4. Apply migrations from a trusted environment with both production database URLs before the first deployment and after schema changes. Prisma uses `DIRECT_URL` for migration commands:
 
    ```powershell
    npm run db:deploy
    ```
 
-   If the database provider requires a direct connection for schema changes, use its direct migration URL for this command rather than a pooled URL.
 5. In Razorpay, register `https://YOUR-DOMAIN/api/webhooks/razorpay`, select `payment.captured` and `payment.failed`, and set the matching signing secret as `RAZORPAY_WEBHOOK_SECRET` in Vercel. Use the test webhook and test API keys before enabling live payments.
 6. Configure an approved MSG91 Flow template and sender for the production account, then send and verify a test OTP. Confirm the provider's template variable matches `MSG91_OTP_VARIABLE`.
 7. Deploy, then test `/`, `/shop`, `/build-a-charm` pricing, `/dangle-studio`, `/charm-match`, `/reels`, `/blessings`, `/admin/login`, OTP login, a Razorpay test payment, the Razorpay webhook, split-gift checkout/QR access after captured payment, wholesale application/approval and price visibility, and a return request/video review. Confirm that gift pages reveal no delivery addresses. Add the custom domain only after these checks.
