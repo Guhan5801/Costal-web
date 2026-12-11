@@ -64,7 +64,7 @@ export default async function AdminOrdersPage() {
                     <div><p className="eyebrow">{order.orderNumber}</p><h2>{order.status.replaceAll("_", " ")}</h2></div>
                     <div><strong>{formatPrice(order.totalPaise)}</strong><span>{manualPayment ? `WhatsApp order · ${manualPayment.status.toLowerCase()}` : order.paymentStatus.toLowerCase()}</span></div>
                   </header>
-                  <p className="admin-order-customer">Customer: {order.user.phone} · Dispatch in {order.dispatchEstimate}</p>
+                  <p className="admin-order-customer">Customer: {order.user.phone} · Shipping {formatPrice(order.shippingPaise)} · Dispatch in {order.dispatchEstimate}</p>
                   <div className="admin-order-items">
                     {order.items.map((item) => (
                       <div key={item.id}>

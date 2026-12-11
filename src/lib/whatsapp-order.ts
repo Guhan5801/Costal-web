@@ -15,7 +15,9 @@ export function normalizeWhatsAppNumber(value: string | undefined) {
 export function buildWhatsAppOrderUrl(
   number: string,
   orderNumber: string,
-  amountPaise: number,
+  subtotalPaise: number,
+  shippingPaise: number,
+  totalPaise: number,
   items: WhatsAppOrderItem[],
 ) {
   const lines = [
@@ -23,7 +25,9 @@ export function buildWhatsAppOrderUrl(
     "",
     "Items:",
     ...items.map((item) => `- ${item.name} x${item.quantity} - ${formatPrice(item.unitPricePaise * item.quantity)}`),
-    `Total: ${formatPrice(amountPaise)}`,
+    `Subtotal: ${formatPrice(subtotalPaise)}`,
+    `Shipping: ${formatPrice(shippingPaise)}`,
+    `Total: ${formatPrice(totalPaise)}`,
     "",
     "Please share your QR/UPI payment details. I understand the order is confirmed after payment is verified.",
   ];

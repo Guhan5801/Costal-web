@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { formatPrice } from "@/lib/catalog";
+import { calculateShippingPaise } from "@/lib/shipping";
 
 type OrderSummaryItem = {
   id: string;
@@ -23,7 +24,9 @@ type CartSummary = {
 
 type CheckoutOrder = {
   orderNumber: string;
-  amountPaise: number;
+  subtotalPaise: number;
+  shippingPaise: number;
+  totalPaise: number;
   items: OrderSummaryItem[];
   whatsappUrl: string;
 };
@@ -82,7 +85,13 @@ export function CheckoutForm({
   }, []);
 
   const cartSubtotal = cart?.items.reduce((sum, item) => sum + item.unitPricePaise * item.quantity, 0) ?? 0;
-  const subtotal = orderRequest?.amountPaise ?? cartSubtotal;
+  const subtotal = orderRequest?.subtotalPaise ?? cartSubtotal;
+  const shippingStates = splitPair ? [state, secondState] : [state];
+  const calculatedShippingPaise = shippingStates.every((destinationState) => destinationState.trim())
+    ? shippingStates.reduce((total, destinationState) => total + calculateShippingPaise(destinationState), 0)
+    : null;
+  const shippingPaise = orderRequest?.shippingPaise ?? calculatedShippingPaise;
+  const totalPaise = orderRequest?.totalPaise ?? (shippingPaise === null ? null : subtotal + shippingPaise);
   const summaryItems = orderRequest?.items ?? cart?.items ?? [];
   const pairItems = cart?.items.filter((item) => item.categorySlug === "pairs-and-bff") ?? [];
   const canSplitPair = pairItems.length === 1 && pairItems[0].quantity === 1;
@@ -125,13 +134,23 @@ export function CheckoutForm({
         }),
       });
       const result = await response.json() as Partial<CheckoutOrder> & { error?: string };
-      if (!response.ok || !result.orderNumber || !result.amountPaise || !result.whatsappUrl || !Array.isArray(result.items)) {
+      if (
+        !response.ok
+        || !result.orderNumber
+        || typeof result.subtotalPaise !== "number"
+        || typeof result.shippingPaise !== "number"
+        || typeof result.totalPaise !== "number"
+        || !result.whatsappUrl
+        || !Array.isArray(result.items)
+      ) {
         setMessage(checkoutErrors[result.error ?? ""] ?? "We couldn't save your order request. Please try again.");
         return;
       }
       setOrderRequest({
         orderNumber: result.orderNumber,
-        amountPaise: result.amountPaise,
+        subtotalPaise: result.subtotalPaise,
+        shippingPaise: result.shippingPaise,
+        totalPaise: result.totalPaise,
         items: result.items,
         whatsappUrl: result.whatsappUrl,
       });
@@ -149,7 +168,7 @@ export function CheckoutForm({
         <h2>{orderRequest ? "Your order request is ready." : "Where should we send it?"}</h2>
         {orderRequest ? (
           <div className="checkout-order-success" role="status">
-            <p>Order <strong>{orderRequest.orderNumber}</strong> has been saved. Send the message below so we can share your QR/UPI payment details.</p>
+            <p>Order <strong>{orderRequest.orderNumber}</strong> has been saved for <strong>{formatPrice(orderRequest.totalPaise)}</strong>. Send the message below so we can share your QR/UPI payment details.</p>
             <a className="button button-primary checkout-whatsapp-button" href={orderRequest.whatsappUrl} target="_blank" rel="noreferrer">
               Send order on WhatsApp <span aria-hidden="true">↗</span>
             </a>
@@ -167,7 +186,7 @@ export function CheckoutForm({
             {canSplitPair && (
               <label className="split-gift-toggle">
                 <input type="checkbox" checked={splitPair} onChange={(event) => setSplitPair(event.target.checked)} />
-                <span><strong>Split this pair between two people</strong><small>Send one charm to each recipient. Extra shipping: ₹0.</small></span>
+                <span><strong>Split this pair between two people</strong><small>Send one charm to each recipient. Shipping is charged for both addresses.</small></span>
               </label>
             )}
             <div className="checkout-fields">
@@ -182,7 +201,7 @@ export function CheckoutForm({
               <input id="checkout-address-line-2" autoComplete="address-line2" maxLength={160} value={line2} onChange={(event) => setLine2(event.target.value)} />
               <div className="checkout-field-row">
                 <div><label htmlFor="checkout-city">City</label><input id="checkout-city" autoComplete="address-level2" minLength={2} maxLength={80} value={city} onChange={(event) => setCity(event.target.value)} required /></div>
-                <div><label htmlFor="checkout-state">State</label><input id="checkout-state" autoComplete="address-level1" minLength={2} maxLength={80} value={state} onChange={(event) => setState(event.target.value)} required /></div>
+                <div><label htmlFor="checkout-state">State</label><input id="checkout-state" autoComplete="address-level1" placeholder="e.g. Tamil Nadu" minLength={2} maxLength={80} value={state} onChange={(event) => setState(event.target.value)} required /></div>
               </div>
               <label htmlFor="checkout-pincode">PIN code</label>
               <input id="checkout-pincode" inputMode="numeric" autoComplete="postal-code" pattern="[0-9]{6}" maxLength={6} value={pincode} onChange={(event) => setPincode(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
@@ -200,7 +219,7 @@ export function CheckoutForm({
                 <input id="split-second-address-line-2" autoComplete="off" maxLength={160} value={secondLine2} onChange={(event) => setSecondLine2(event.target.value)} />
                 <div className="checkout-field-row">
                   <div><label htmlFor="split-second-city">City</label><input id="split-second-city" autoComplete="off" minLength={2} maxLength={80} value={secondCity} onChange={(event) => setSecondCity(event.target.value)} required /></div>
-                  <div><label htmlFor="split-second-state">State</label><input id="split-second-state" autoComplete="off" minLength={2} maxLength={80} value={secondState} onChange={(event) => setSecondState(event.target.value)} required /></div>
+                  <div><label htmlFor="split-second-state">State</label><input id="split-second-state" autoComplete="off" placeholder="e.g. Tamil Nadu" minLength={2} maxLength={80} value={secondState} onChange={(event) => setSecondState(event.target.value)} required /></div>
                 </div>
                 <label htmlFor="split-second-pincode">PIN code</label>
                 <input id="split-second-pincode" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} value={secondPincode} onChange={(event) => setSecondPincode(event.target.value.replace(/\D/g, "").slice(0, 6))} required />
@@ -235,9 +254,9 @@ export function CheckoutForm({
             </div>
           ))}
           <div className="summary-row"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
-          <div className="summary-row"><span>Shipping</span><strong>₹0</strong></div>
-          <p className="summary-shipping-note">{splitPair ? "Split-the-Pair shipping is complimentary." : "Shipping is currently complimentary."}</p>
-          <div className="summary-total"><span>Total</span><strong>{formatPrice(subtotal)}</strong></div>
+          <div className="summary-row"><span>Shipping</span><strong>{shippingPaise === null ? "Enter state" : formatPrice(shippingPaise)}</strong></div>
+          <p className="summary-shipping-note">{splitPair ? "₹60 per Tamil Nadu address; ₹100 per other address." : "₹60 for Tamil Nadu; ₹100 for other states."}</p>
+          <div className="summary-total"><span>{totalPaise === null ? "Subtotal" : "Total"}</span><strong>{totalPaise === null ? formatPrice(subtotal) : formatPrice(totalPaise)}</strong></div>
           <p className="dispatch-note">Dispatch in 5-6 days</p>
         </aside>
     </div>

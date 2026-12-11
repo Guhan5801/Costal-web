@@ -137,6 +137,8 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                   ? buildWhatsAppOrderUrl(
                     whatsappNumber,
                     customerOrder.orderNumber,
+                    customerOrder.subtotalPaise,
+                    customerOrder.shippingPaise,
                     customerOrder.totalPaise,
                     customerOrder.items.map((item) => ({
                       id: item.id,
@@ -190,7 +192,7 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                     })}
                   </div>
                   <footer className="order-card-footer">
-                    <span>Dispatch in {customerOrder.dispatchEstimate} · Prepaid only</span>
+                    <span>Dispatch in {customerOrder.dispatchEstimate} · Shipping {formatPrice(customerOrder.shippingPaise)} · Prepaid only</span>
                     <strong>Total {formatPrice(customerOrder.totalPaise)}</strong>
                   </footer>
                   {whatsappUrl && (

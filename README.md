@@ -11,10 +11,10 @@ Coastal is a mobile-first phone charm storefront for India, built with the Next.
 - Server-calculated order prices, manually verified prepaid payments, and admin-audited order confirmation.
 - Wholesale applications with admin approval, admin-managed minimum quantities and rates, and pricing visible only to approved wholesale accounts.
 - Return/refund requests for captured orders with a required, server-validated opening video stored as an authenticated Cloudinary asset and reviewed by an admin.
-- Split-the-Pair gifting for one pair item, with two recipient addresses/messages, complimentary extra shipping, an encrypted private link token, and a payment-gated QR gift page.
+- Split-the-Pair gifting for one pair item, with two recipient addresses/messages, per-address shipping, an encrypted private link token, and a payment-gated QR gift page.
 - Build-a-Charm with server-validated configuration and server-calculated component pricing; Dangle Studio uses draggable spring motion, Charm Match asks three questions, and Reel-to-Cart uses original placeholder artwork until real clips are provided.
 - A calm Blessing Corner page for devotional products.
-- Checkout is prepaid only. Orders show dispatch in 5-6 days. Shipping is complimentary (₹0).
+- Checkout is prepaid only. Orders show dispatch in 5-6 days. Shipping is ₹60 per Tamil Nadu address and ₹100 per address elsewhere in India.
 
 ## Run locally
 
@@ -55,7 +55,7 @@ Add these server-side values to `.env` to enable OTP and order requests:
 
 Confirm the MSG91 Flow request format and template variable using the merchant account before enabling OTP delivery. Never expose provider secrets in client-side variables.
 
-Checkout creates an unpaid order at the server-calculated price, clears the cart, and offers a prefilled WhatsApp message containing the order number and items. The customer must send the message in WhatsApp; the owner then replies with QR/UPI payment details. Orders remain pending until an admin verifies the payment and marks it received in `/admin/orders`. The order address is visible only in the admin area. Shipping is complimentary (₹0), including split-pair gifts.
+Checkout creates an unpaid order at the server-calculated price, clears the cart, and offers a prefilled WhatsApp message containing the order number, items, shipping, and total. The customer must send the message in WhatsApp; the owner then replies with QR/UPI payment details. Orders remain pending until an admin verifies the payment and marks it received in `/admin/orders`. The order address is visible only in the admin area. Shipping is ₹60 for each Tamil Nadu destination and ₹100 for each other destination; Split-the-Pair orders are charged once for each recipient address.
 
 The Razorpay verification and webhook routes remain for existing Razorpay records, but new checkout requests do not create Razorpay payments.
 

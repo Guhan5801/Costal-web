@@ -133,9 +133,9 @@ export function CartView() {
           <p className="eyebrow">A little lovely parcel</p>
           <h2>Your summary</h2>
           <div className="summary-row"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
-          <div className="summary-row"><span>Shipping</span><strong>₹0</strong></div>
-          <p className="summary-shipping-note">Shipping is currently complimentary.</p>
-          <div className="summary-total"><span>Total</span><strong>{formatPrice(subtotal)}</strong></div>
+          <div className="summary-row"><span>Shipping</span><strong>At checkout</strong></div>
+          <p className="summary-shipping-note">₹60 per Tamil Nadu address; ₹100 per other address.</p>
+          <div className="summary-total"><span>Items subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
           <Link className="button button-primary cart-checkout" href="/checkout">
             Continue to checkout <span aria-hidden="true">↗</span>
           </Link>

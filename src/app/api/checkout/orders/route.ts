@@ -7,6 +7,7 @@ import { requireCustomer } from "@/lib/customer-auth";
 import { isSameOriginRequest } from "@/lib/http";
 import { buildCharmConfigurationSchema, calculateCartUnitPrice, getBuildCharmSummary } from "@/lib/build-a-charm";
 import { createGiftToken } from "@/lib/split-gift-token";
+import { calculateShippingPaise } from "@/lib/shipping";
 import { buildWhatsAppOrderUrl, normalizeWhatsAppNumber } from "@/lib/whatsapp-order";
 
 const addressSchema = z.object({
@@ -105,7 +106,12 @@ export async function POST(request: Request) {
       }),
     }));
     const subtotalPaise = lineItems.reduce((total, line) => total + line.unitPricePaise * line.item.quantity, 0);
-    if (!Number.isSafeInteger(subtotalPaise) || subtotalPaise < 100) {
+    const secondRecipientShippingPaise = splitGift
+      ? calculateShippingPaise(splitGift.secondRecipient.state)
+      : 0;
+    const shippingPaise = calculateShippingPaise(address.state) + secondRecipientShippingPaise;
+    const totalPaise = subtotalPaise + shippingPaise;
+    if (!Number.isSafeInteger(subtotalPaise) || subtotalPaise < 100 || !Number.isSafeInteger(totalPaise)) {
       return NextResponse.json({ error: "invalid_order_total" }, { status: 400 });
     }
 
@@ -119,8 +125,8 @@ export async function POST(request: Request) {
             status: "PENDING_PAYMENT",
             paymentStatus: "CREATED",
             subtotalPaise,
-            shippingPaise: 0,
-            totalPaise: subtotalPaise,
+            shippingPaise,
+            totalPaise,
             addressSnapshot: { ...address, country: "IN" },
             dispatchEstimate: "5-6 days",
             items: {
@@ -152,14 +158,14 @@ export async function POST(request: Request) {
                         secondRecipient: splitGift.secondRecipient,
                         firstMessage: splitGift.firstMessage || null,
                         secondMessage: splitGift.secondMessage || null,
-                        extraShippingPaise: 0,
+                        extraShippingPaise: secondRecipientShippingPaise,
                       },
                     },
                   } : {}),
                 };
               }),
             },
-            payments: { create: { amountPaise: subtotalPaise, provider: "MANUAL_WHATSAPP" } },
+            payments: { create: { amountPaise: totalPaise, provider: "MANUAL_WHATSAPP" } },
           },
           include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
         });
@@ -198,8 +204,17 @@ export async function POST(request: Request) {
 
   return NextResponse.json({
     orderNumber: order.orderNumber,
-    amountPaise: order.totalPaise,
+    subtotalPaise: order.subtotalPaise,
+    shippingPaise: order.shippingPaise,
+    totalPaise: order.totalPaise,
     items,
-    whatsappUrl: buildWhatsAppOrderUrl(whatsappNumber, order.orderNumber, order.totalPaise, items),
+    whatsappUrl: buildWhatsAppOrderUrl(
+      whatsappNumber,
+      order.orderNumber,
+      order.subtotalPaise,
+      order.shippingPaise,
+      order.totalPaise,
+      items,
+    ),
   });
 }
