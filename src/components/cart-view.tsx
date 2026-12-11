@@ -96,7 +96,7 @@ export function CartView() {
   }
 
   return (
-    <div className="cart-layout">
+    <div className={`cart-layout${items.length === 0 ? " cart-layout-empty" : ""}`}>
       <section className="cart-items-panel" aria-label="Items in your bag">
         {error && <p className="cart-page-error" role="alert">{error}</p>}
         {items.length ? items.map((item) => (
