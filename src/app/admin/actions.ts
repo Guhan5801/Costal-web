@@ -371,3 +371,46 @@ export async function reviewReturnRequest(formData: FormData) {
   revalidatePath("/admin/returns");
   revalidatePath("/account");
 }
+
+export async function markManualPaymentReceived(formData: FormData) {
+  await requireAdmin();
+  const orderId = z.string().cuid().parse(formData.get("orderId"));
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { payments: true },
+  });
+  const payment = order?.payments.find((item) => item.provider === "MANUAL_WHATSAPP");
+  if (
+    !order
+    || order.status !== "PENDING_PAYMENT"
+    || order.paymentStatus !== "CREATED"
+    || !payment
+    || payment.status !== "CREATED"
+  ) {
+    throw new Error("Only pending WhatsApp orders can be marked as paid.");
+  }
+
+  await prisma.$transaction(async (transaction) => {
+    const updatedPayment = await transaction.payment.updateMany({
+      where: { id: payment.id, provider: "MANUAL_WHATSAPP", status: "CREATED" },
+      data: { status: "CAPTURED" },
+    });
+    const updatedOrder = await transaction.order.updateMany({
+      where: { id: order.id, status: "PENDING_PAYMENT", paymentStatus: "CREATED" },
+      data: { status: "CONFIRMED", paymentStatus: "CAPTURED" },
+    });
+    if (updatedPayment.count !== 1 || updatedOrder.count !== 1) {
+      throw new Error("This order's payment status changed. Refresh and review the order again.");
+    }
+    await transaction.adminAuditLog.create({
+      data: {
+        action: "MANUAL_PAYMENT_CONFIRMED",
+        entity: "Order",
+        entityId: order.id,
+        metadata: { orderNumber: order.orderNumber, amountPaise: payment.amountPaise },
+      },
+    });
+  });
+  revalidatePath("/admin/orders");
+  revalidatePath("/account");
+}

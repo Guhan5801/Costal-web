@@ -5,9 +5,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireCustomer } from "@/lib/customer-auth";
 import { isSameOriginRequest } from "@/lib/http";
-import { createRazorpayOrder } from "@/lib/razorpay";
 import { buildCharmConfigurationSchema, calculateCartUnitPrice, getBuildCharmSummary } from "@/lib/build-a-charm";
 import { createGiftToken } from "@/lib/split-gift-token";
+import { buildWhatsAppOrderUrl, normalizeWhatsAppNumber } from "@/lib/whatsapp-order";
 
 const addressSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
@@ -32,6 +32,14 @@ function orderNumber() {
   return `CST${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString("hex").toUpperCase()}`;
 }
 
+function snapshotName(snapshot: Prisma.JsonValue) {
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) && "name" in snapshot) {
+    const name = snapshot.name;
+    if (typeof name === "string") return name;
+  }
+  return "Coastal charm";
+}
+
 export async function POST(request: Request) {
   if (!(await isSameOriginRequest(request))) {
     return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
@@ -39,9 +47,8 @@ export async function POST(request: Request) {
   const customer = await requireCustomer();
   if (!customer) return NextResponse.json({ error: "authentication_required" }, { status: 401 });
   if (!process.env.DATABASE_URL) return NextResponse.json({ error: "database_not_configured" }, { status: 503 });
-  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
-    return NextResponse.json({ error: "payments_not_configured" }, { status: 503 });
-  }
+  const whatsappNumber = normalizeWhatsAppNumber(process.env.COASTAL_WHATSAPP_NUMBER);
+  if (!whatsappNumber) return NextResponse.json({ error: "whatsapp_not_configured" }, { status: 503 });
 
   const parsed = checkoutSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "invalid_checkout_details" }, { status: 400 });
@@ -52,10 +59,17 @@ export async function POST(request: Request) {
 
   let order = await prisma.order.findUnique({
     where: { checkoutKey },
-    include: { payments: true, user: { select: { name: true, phone: true } } },
+    include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
   });
   if (order && order.userId !== customer.id) {
     return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
+  }
+  if (order && (
+    order.status !== "PENDING_PAYMENT"
+    || order.paymentStatus !== "CREATED"
+    || !order.payments.some((payment) => payment.provider === "MANUAL_WHATSAPP")
+  )) {
+    return NextResponse.json({ error: "order_already_submitted" }, { status: 409 });
   }
 
   if (!order) {
@@ -72,8 +86,8 @@ export async function POST(request: Request) {
       item.product.published
       && (item.product.categorySlug !== "cartoon-and-fan" || item.product.licenseVerified),
     ) ?? [];
-    if (!purchasableItems.length) return NextResponse.json({ error: "cart_empty" }, { status: 400 });
-    if (purchasableItems.length !== cart?.items.length) {
+    if (!cart || !purchasableItems.length) return NextResponse.json({ error: "cart_empty" }, { status: 400 });
+    if (purchasableItems.length !== cart.items.length) {
       return NextResponse.json({ error: "cart_contains_unavailable_items" }, { status: 409 });
     }
     const pairItems = purchasableItems.filter((item) => item.product.categorySlug === "pairs-and-bff");
@@ -96,108 +110,96 @@ export async function POST(request: Request) {
     }
 
     try {
-      order = await prisma.order.create({
-        data: {
-          userId: customer.id,
-          orderNumber: orderNumber(),
-          checkoutKey,
-          status: "PENDING_PAYMENT",
-          paymentStatus: "CREATED",
-          subtotalPaise,
-          shippingPaise: 0,
-          totalPaise: subtotalPaise,
-          addressSnapshot: { ...address, country: "IN" },
-          dispatchEstimate: "5-6 days",
-          items: {
-            create: lineItems.map(({ item, unitPricePaise }) => {
-              const isSplitPair = splitGift && item.product.categorySlug === "pairs-and-bff";
-              const giftToken = isSplitPair ? createGiftToken() : null;
-              return {
-                productId: item.productId,
-                variantId: item.variantId,
-                productSnapshot: {
-                  name: item.product.slug === "build-a-charm" ? "Build-a-Charm" : item.product.name,
-                  slug: item.product.slug,
-                  image: item.product.image,
-                  variant: item.product.slug === "build-a-charm" && item.configuration
-                    ? getBuildCharmSummary(item.configuration)
-                    : item.variant?.label ?? null,
-                },
-                configuration: item.product.slug === "build-a-charm"
-                  ? buildCharmConfigurationSchema.parse(item.configuration)
-                  : Prisma.DbNull,
-                quantity: item.quantity,
-                unitPricePaise,
-                ...(isSplitPair && giftToken && splitGift ? {
-                  splitGift: {
-                    create: {
-                      tokenHash: giftToken.tokenHash,
-                      tokenEncrypted: giftToken.tokenEncrypted,
-                      firstRecipient: address,
-                      secondRecipient: splitGift.secondRecipient,
-                      firstMessage: splitGift.firstMessage || null,
-                      secondMessage: splitGift.secondMessage || null,
-                      extraShippingPaise: 0,
-                    },
+      order = await prisma.$transaction(async (transaction) => {
+        const createdOrder = await transaction.order.create({
+          data: {
+            userId: customer.id,
+            orderNumber: orderNumber(),
+            checkoutKey,
+            status: "PENDING_PAYMENT",
+            paymentStatus: "CREATED",
+            subtotalPaise,
+            shippingPaise: 0,
+            totalPaise: subtotalPaise,
+            addressSnapshot: { ...address, country: "IN" },
+            dispatchEstimate: "5-6 days",
+            items: {
+              create: lineItems.map(({ item, unitPricePaise }) => {
+                const isSplitPair = splitGift && item.product.categorySlug === "pairs-and-bff";
+                const giftToken = isSplitPair ? createGiftToken() : null;
+                return {
+                  productId: item.productId,
+                  variantId: item.variantId,
+                  productSnapshot: {
+                    name: item.product.slug === "build-a-charm" ? "Build-a-Charm" : item.product.name,
+                    slug: item.product.slug,
+                    image: item.product.image,
+                    variant: item.product.slug === "build-a-charm" && item.configuration
+                      ? getBuildCharmSummary(item.configuration)
+                      : item.variant?.label ?? null,
                   },
-                } : {}),
-              };
-            }),
+                  configuration: item.product.slug === "build-a-charm"
+                    ? buildCharmConfigurationSchema.parse(item.configuration)
+                    : Prisma.DbNull,
+                  quantity: item.quantity,
+                  unitPricePaise,
+                  ...(isSplitPair && giftToken && splitGift ? {
+                    splitGift: {
+                      create: {
+                        tokenHash: giftToken.tokenHash,
+                        tokenEncrypted: giftToken.tokenEncrypted,
+                        firstRecipient: address,
+                        secondRecipient: splitGift.secondRecipient,
+                        firstMessage: splitGift.firstMessage || null,
+                        secondMessage: splitGift.secondMessage || null,
+                        extraShippingPaise: 0,
+                      },
+                    },
+                  } : {}),
+                };
+              }),
+            },
+            payments: { create: { amountPaise: subtotalPaise, provider: "MANUAL_WHATSAPP" } },
           },
-          payments: { create: { amountPaise: subtotalPaise } },
-        },
-        include: { payments: true, user: { select: { name: true, phone: true } } },
+          include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
+        });
+        await transaction.cartItem.deleteMany({
+          where: { cartId: cart.id, id: { in: purchasableItems.map((item) => item.id) } },
+        });
+        return createdOrder;
       });
     } catch (error) {
       const existing = await prisma.order.findUnique({
         where: { checkoutKey },
-        include: { payments: true, user: { select: { name: true, phone: true } } },
+        include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
       });
       if (!existing) throw error;
       if (existing.userId !== customer.id) {
         return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
+      }
+      if (
+        existing.status !== "PENDING_PAYMENT"
+        || existing.paymentStatus !== "CREATED"
+        || !existing.payments.some((payment) => payment.provider === "MANUAL_WHATSAPP")
+      ) {
+        return NextResponse.json({ error: "order_already_submitted" }, { status: 409 });
       }
       order = existing;
     }
   }
 
   if (!order) throw new Error("Checkout order creation completed without returning an order.");
-  if (order.status !== "PENDING_PAYMENT") {
-    return NextResponse.json({ error: "order_already_paid" }, { status: 409 });
-  }
-
-  let payment = order.payments[0];
-  if (!payment) {
-    payment = await prisma.payment.create({
-      data: { orderId: order.id, amountPaise: order.totalPaise },
-    });
-  }
-  if (!payment.razorpayOrderId) {
-    try {
-      const razorpayOrder = await createRazorpayOrder({
-        amountPaise: order.totalPaise,
-        receipt: order.orderNumber,
-        notes: { coastalOrderId: order.id, orderNumber: order.orderNumber },
-      });
-      if (razorpayOrder.amount !== order.totalPaise || razorpayOrder.currency !== "INR") {
-        throw new Error("Razorpay returned an order with an unexpected amount or currency.");
-      }
-      payment = await prisma.payment.update({
-        where: { id: payment.id },
-        data: { razorpayOrderId: razorpayOrder.id, status: "CREATED" },
-      });
-    } catch (error) {
-      console.error("Razorpay order creation failed:", error instanceof Error ? error.message : "unknown provider error");
-      return NextResponse.json({ error: "payment_order_creation_failed" }, { status: 502 });
-    }
-  }
+  const items = order.items.map((item) => ({
+    id: item.id,
+    name: snapshotName(item.productSnapshot),
+    quantity: item.quantity,
+    unitPricePaise: item.unitPricePaise,
+  }));
 
   return NextResponse.json({
     orderNumber: order.orderNumber,
     amountPaise: order.totalPaise,
-    razorpayOrderId: payment.razorpayOrderId,
-    keyId: process.env.RAZORPAY_KEY_ID,
-    customerName: customer.name,
-    customerPhone: customer.phone,
+    items,
+    whatsappUrl: buildWhatsAppOrderUrl(whatsappNumber, order.orderNumber, order.totalPaise, items),
   });
 }

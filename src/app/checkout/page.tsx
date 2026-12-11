@@ -5,7 +5,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { getCustomer } from "@/lib/customer-auth";
 
-export const metadata = { title: "Secure checkout" };
+export const metadata = { title: "Order request" };
 
 export default async function CheckoutPage() {
   if (!process.env.DATABASE_URL) {
@@ -14,8 +14,8 @@ export default async function CheckoutPage() {
         <SiteHeader />
         <main className="checkout-setup section-wrap">
           <p className="eyebrow">Almost there</p>
-          <h1>Checkout is getting ready.</h1>
-          <p>Connect the store database and configure Razorpay before accepting prepaid orders.</p>
+          <h1>Order requests are getting ready.</h1>
+          <p>Connect the store database before accepting order requests.</p>
           <Link className="button button-outline" href="/cart">Back to your bag <span aria-hidden="true">↗</span></Link>
         </main>
         <SiteFooter />
@@ -32,7 +32,7 @@ export default async function CheckoutPage() {
         <nav className="breadcrumbs" aria-label="Breadcrumb">
           <Link href="/">Home</Link><span aria-hidden="true">/</span>
           <Link href="/cart">Your bag</Link><span aria-hidden="true">/</span>
-          <span aria-current="page">Secure checkout</span>
+          <span aria-current="page">Order request</span>
         </nav>
         <div className="checkout-heading">
           <div><p className="eyebrow">One more little step</p><h1>Make it yours.</h1></div>

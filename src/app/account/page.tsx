@@ -12,6 +12,7 @@ import type { Prisma } from "@prisma/client";
 import QRCode from "qrcode";
 import { decryptGiftToken } from "@/lib/split-gift-token";
 import { getPublicSiteOrigin } from "@/lib/site-url";
+import { buildWhatsAppOrderUrl, normalizeWhatsAppNumber } from "@/lib/whatsapp-order";
 
 export const metadata = { title: "Your Coastal account" };
 
@@ -72,6 +73,7 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
       where: { userId: customer.id },
       include: {
         items: { include: { product: true, splitGift: true }, orderBy: { id: "asc" } },
+        payments: true,
         returnRequests: { orderBy: { requestedAt: "desc" } },
       },
       orderBy: { createdAt: "desc" },
@@ -79,6 +81,8 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
     }),
   ]);
   const requestedOrder = order ? orders.find((item) => item.orderNumber === order) : null;
+  const requestedManualOrder = requestedOrder?.payments.some((item) => item.provider === "MANUAL_WHATSAPP") ?? false;
+  const whatsappNumber = normalizeWhatsAppNumber(process.env.COASTAL_WHATSAPP_NUMBER);
   const giftCodes = new Map<string, { url: string; qrCode: string }>();
   const giftOrigin = getPublicSiteOrigin();
   for (const customerOrder of orders) {
@@ -108,8 +112,12 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
           <section className={`order-notice ${payment === "pending" ? "order-notice-pending" : ""}`} role="status">
             <span aria-hidden="true">{payment === "pending" ? "◷" : "♡"}</span>
             <div>
-              <strong>{payment === "pending" ? "We’re confirming your payment." : "Your order is in good hands."}</strong>
-              <p>{payment === "pending" ? "Your bank or payment provider is finishing up. Refresh My orders in a moment before trying again." : `Order ${requestedOrder.orderNumber} has been received.`}</p>
+              <strong>{payment === "pending" ? "We’re confirming your payment." : requestedManualOrder && requestedOrder.status === "PENDING_PAYMENT" ? "Your order request is saved." : "Your order is in good hands."}</strong>
+              <p>{payment === "pending"
+                ? "Your bank or payment provider is finishing up. Refresh My orders in a moment before trying again."
+                : requestedManualOrder && requestedOrder.status === "PENDING_PAYMENT"
+                  ? `Order ${requestedOrder.orderNumber} is waiting for payment. Send the WhatsApp message in the order details below so we can share QR/UPI instructions.`
+                  : `Order ${requestedOrder.orderNumber} has been received.`}</p>
             </div>
           </section>
         )}
@@ -120,7 +128,25 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
           </div>
           {orders.length ? (
             <div className="order-list">
-              {orders.map((customerOrder) => (
+              {orders.map((customerOrder) => {
+                const manualPayment = customerOrder.payments.find((item) => item.provider === "MANUAL_WHATSAPP");
+                const whatsappUrl = whatsappNumber
+                  && manualPayment
+                  && customerOrder.status === "PENDING_PAYMENT"
+                  && customerOrder.paymentStatus === "CREATED"
+                  ? buildWhatsAppOrderUrl(
+                    whatsappNumber,
+                    customerOrder.orderNumber,
+                    customerOrder.totalPaise,
+                    customerOrder.items.map((item) => ({
+                      id: item.id,
+                      name: snapshotName(item.productSnapshot),
+                      quantity: item.quantity,
+                      unitPricePaise: item.unitPricePaise,
+                    })),
+                  )
+                  : null;
+                return (
                 <article className="order-card" key={customerOrder.id}>
                   <header className="order-card-header">
                     <div><span>Order</span><strong>{customerOrder.orderNumber}</strong></div>
@@ -167,6 +193,12 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                     <span>Dispatch in {customerOrder.dispatchEstimate} · Prepaid only</span>
                     <strong>Total {formatPrice(customerOrder.totalPaise)}</strong>
                   </footer>
+                  {whatsappUrl && (
+                    <div className="order-payment-followup">
+                      <p>Payment is still pending. Send this order to Coastal on WhatsApp to receive QR/UPI details.</p>
+                      <a className="button button-outline" href={whatsappUrl} target="_blank" rel="noreferrer">Message Coastal on WhatsApp <span aria-hidden="true">↗</span></a>
+                    </div>
+                  )}
                   {customerOrder.returnRequests.length ? (
                     <section className="return-request-status">
                       <div>
@@ -182,7 +214,8 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                       <ReturnRequestForm orderId={customerOrder.id} orderNumber={customerOrder.orderNumber} />
                     ) : null}
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="orders-empty">
