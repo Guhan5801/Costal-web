@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { CheckoutForm } from "@/components/checkout-form";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
@@ -22,8 +21,8 @@ export default async function CheckoutPage() {
       </>
     );
   }
-  const customer = await getCustomer();
-  if (!customer || customer.role !== "CUSTOMER") redirect("/login?next=%2Fcheckout");
+  const signedInCustomer = await getCustomer();
+  const customer = signedInCustomer?.role === "CUSTOMER" ? signedInCustomer : null;
 
   return (
     <>
@@ -36,9 +35,11 @@ export default async function CheckoutPage() {
         </nav>
         <div className="checkout-heading">
           <div><p className="eyebrow">One more little step</p><h1>Make it yours.</h1></div>
-          <p>Signed in as <strong>{customer.phone}</strong></p>
+          <p>{customer
+            ? <>Signed in as <strong>{customer.phone}</strong></>
+            : <>Guest checkout · No account or OTP needed. <Link href="/login?next=%2Fcheckout">Sign in</Link></>}</p>
         </div>
-        <CheckoutForm customerPhone={customer.phone} customerName={customer.name ?? ""} />
+        <CheckoutForm customerPhone={customer?.phone ?? ""} customerName={customer?.name ?? ""} hasAccount={Boolean(customer)} />
       </main>
       <SiteFooter />
     </>

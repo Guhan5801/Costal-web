@@ -7,12 +7,20 @@ import { prisma } from "@/lib/db";
 
 export const metadata = { title: "Return requests" };
 
+function snapshotPhone(snapshot: unknown) {
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) && "phone" in snapshot) {
+    const phone = snapshot.phone;
+    if (typeof phone === "string") return phone;
+  }
+  return "Phone not provided";
+}
+
 export default async function AdminReturnsPage() {
   await requireAdmin();
   const databaseReady = Boolean(process.env.DATABASE_URL);
   const requests = databaseReady
     ? await prisma.returnRequest.findMany({
-        include: { order: { include: { user: { select: { phone: true } } } } },
+        include: { order: true },
         orderBy: { requestedAt: "desc" },
       })
     : [];
@@ -42,7 +50,7 @@ export default async function AdminReturnsPage() {
             {requests.map((returnRequest) => (
               <article className="admin-panel admin-return-card" key={returnRequest.id}>
                 <div className="admin-return-heading">
-                  <div><p className="eyebrow">{returnRequest.order.orderNumber}</p><h2>{returnRequest.order.user.phone}</h2></div>
+                  <div><p className="eyebrow">{returnRequest.order.orderNumber}</p><h2>{snapshotPhone(returnRequest.order.addressSnapshot)}</h2></div>
                   <span className={`order-status order-status-${returnRequest.status.toLowerCase()}`}>{returnRequest.status}</span>
                 </div>
                 <p className="admin-return-reason">{returnRequest.reason}</p>

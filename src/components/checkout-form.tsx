@@ -43,9 +43,11 @@ const checkoutErrors: Record<string, string> = {
 export function CheckoutForm({
   customerPhone,
   customerName,
+  hasAccount,
 }: {
   customerPhone: string;
   customerName: string;
+  hasAccount: boolean;
 }) {
   const [cart, setCart] = useState<CartSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -183,7 +185,10 @@ export function CheckoutForm({
             <a className="button button-primary checkout-whatsapp-button" href={orderRequest.whatsappUrl} target="_blank" rel="noreferrer">
               {whatsappOpened ? "Open WhatsApp again" : "Send order on WhatsApp"} <span aria-hidden="true">↗</span>
             </a>
-            <p>Your order stays unpaid until we verify your payment. You can also find it in <Link href={`/account?order=${encodeURIComponent(orderRequest.orderNumber)}`}>My orders</Link>.</p>
+            <p>
+              Your order stays unpaid until we verify your payment.
+              {hasAccount && <> You can also find it in <Link href={`/account?order=${encodeURIComponent(orderRequest.orderNumber)}`}>My orders</Link>.</>}
+            </p>
           </div>
         ) : isLoading ? (
           <p className="checkout-loading" role="status">Checking your bag...</p>
@@ -238,7 +243,11 @@ export function CheckoutForm({
                 <textarea id="split-first-message" maxLength={240} value={firstMessage} onChange={(event) => setFirstMessage(event.target.value)} />
                 <label htmlFor="split-second-message">A little note for recipient two (optional)</label>
                 <textarea id="split-second-message" maxLength={240} value={secondMessage} onChange={(event) => setSecondMessage(event.target.value)} />
-                <p className="split-gift-privacy">Your private gift link appears in My orders after payment. It never shows delivery addresses.</p>
+                <p className="split-gift-privacy">
+                  {hasAccount
+                    ? "Your private gift link appears in My orders after payment. It never shows delivery addresses."
+                    : "After payment is verified, Coastal will share your private gift link. It never shows delivery addresses."}
+                </p>
               </fieldset>
             )}
             <div className="prepaid-callout">

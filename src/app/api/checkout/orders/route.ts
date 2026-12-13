@@ -1,9 +1,10 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { requireCustomer } from "@/lib/customer-auth";
+import { getCartIdentity } from "@/lib/cart";
 import { isSameOriginRequest } from "@/lib/http";
 import { buildCharmConfigurationSchema, calculateCartUnitPrice, getBuildCharmSummary } from "@/lib/build-a-charm";
 import { createGiftToken } from "@/lib/split-gift-token";
@@ -46,23 +47,30 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
   }
   const customer = await requireCustomer();
-  if (!customer) return NextResponse.json({ error: "authentication_required" }, { status: 401 });
+  const cartIdentity = await getCartIdentity();
+  const guestSessionKeyHash = !customer && cartIdentity.sessionKey
+    ? createHash("sha256").update(cartIdentity.sessionKey).digest("hex")
+    : null;
   if (!process.env.DATABASE_URL) return NextResponse.json({ error: "database_not_configured" }, { status: 503 });
+  if (!customer && !guestSessionKeyHash) return NextResponse.json({ error: "cart_empty" }, { status: 400 });
   const whatsappNumber = normalizeWhatsAppNumber(process.env.COASTAL_WHATSAPP_NUMBER);
   if (!whatsappNumber) return NextResponse.json({ error: "whatsapp_not_configured" }, { status: 503 });
 
   const parsed = checkoutSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "invalid_checkout_details" }, { status: 400 });
   const { address, checkoutKey, splitGift } = parsed.data;
+  const ownsOrder = (order: { userId: string | null; guestSessionKeyHash: string | null }) => customer
+    ? order.userId === customer.id && order.guestSessionKeyHash === null
+    : order.userId === null && order.guestSessionKeyHash === guestSessionKeyHash;
   if (splitGift && (!process.env.COASTAL_GIFT_LINK_SECRET || process.env.COASTAL_GIFT_LINK_SECRET.length < 32)) {
     return NextResponse.json({ error: "gift_links_not_configured" }, { status: 503 });
   }
 
   let order = await prisma.order.findUnique({
     where: { checkoutKey },
-    include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
+    include: { payments: true, items: true },
   });
-  if (order && order.userId !== customer.id) {
+  if (order && !ownsOrder(order)) {
     return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
   }
   if (order && (
@@ -74,8 +82,11 @@ export async function POST(request: Request) {
   }
 
   if (!order) {
+    const cartWhere = customer
+      ? { userId: customer.id }
+      : { sessionKey: cartIdentity.sessionKey! };
     const cart = await prisma.cart.findUnique({
-      where: { userId: customer.id },
+      where: cartWhere,
       include: {
         items: {
           include: { product: true, variant: true },
@@ -119,7 +130,7 @@ export async function POST(request: Request) {
       order = await prisma.$transaction(async (transaction) => {
         const createdOrder = await transaction.order.create({
           data: {
-            userId: customer.id,
+            ...(customer ? { userId: customer.id } : { guestSessionKeyHash }),
             orderNumber: orderNumber(),
             checkoutKey,
             status: "PENDING_PAYMENT",
@@ -167,7 +178,7 @@ export async function POST(request: Request) {
             },
             payments: { create: { amountPaise: totalPaise, provider: "MANUAL_WHATSAPP" } },
           },
-          include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
+          include: { payments: true, items: true },
         });
         await transaction.cartItem.deleteMany({
           where: { cartId: cart.id, id: { in: purchasableItems.map((item) => item.id) } },
@@ -177,10 +188,10 @@ export async function POST(request: Request) {
     } catch (error) {
       const existing = await prisma.order.findUnique({
         where: { checkoutKey },
-        include: { payments: true, items: true, user: { select: { name: true, phone: true } } },
+        include: { payments: true, items: true },
       });
       if (!existing) throw error;
-      if (existing.userId !== customer.id) {
+      if (!ownsOrder(existing)) {
         return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });
       }
       if (

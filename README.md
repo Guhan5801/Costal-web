@@ -7,7 +7,7 @@ Coastal is a mobile-first phone charm storefront for India, built with the Next.
 - Original local SVG placeholder artwork and six product categories.
 - Responsive catalogue search, category filters, sorting, and product detail pages.
 - Admin product management with a signed, HTTP-only admin session, PostgreSQL-backed login throttling, and a licensing confirmation for Cartoon & Fan products.
-- Customer phone OTP login through MSG91, customer sessions, guest/customer carts, WhatsApp order requests, and account order history.
+- Optional customer phone OTP login through MSG91, customer sessions, guest/customer carts, guest or signed-in WhatsApp order requests, and account order history.
 - Server-calculated order prices, manually verified prepaid payments, and admin-audited order confirmation.
 - Wholesale applications with admin approval, admin-managed minimum quantities and rates, and pricing visible only to approved wholesale accounts.
 - Return/refund requests for captured orders with a required, server-validated opening video stored as an authenticated Cloudinary asset and reviewed by an admin.
@@ -55,7 +55,9 @@ Add these server-side values to `.env` to enable OTP and order requests:
 
 Confirm the MSG91 Flow request format and template variable using the merchant account before enabling OTP delivery. Never expose provider secrets in client-side variables.
 
-Checkout creates an unpaid order at the server-calculated price, clears the cart, and offers a prefilled WhatsApp message containing the order number, items, shipping, and total. The customer must send the message in WhatsApp; the owner then replies with QR/UPI payment details. Orders remain pending until an admin verifies the payment and marks it received in `/admin/orders`. The order address is visible only in the admin area. Shipping is ₹60 for each Tamil Nadu destination and ₹100 for each other destination; Split-the-Pair orders are charged once for each recipient address.
+Checkout is available to guests without an account or OTP; signing in remains optional for account history and other account features. Guest orders are bound to a hash of the guest cart's HTTP-only session token, not the raw token. Checkout creates an unpaid order at the server-calculated price, clears the cart, and offers a prefilled WhatsApp message containing the order number, items, shipping, and total. The customer must send the message in WhatsApp; the owner then replies with QR/UPI payment details. Orders remain pending until an admin verifies the payment and marks it received in `/admin/orders`. The order address is visible only in the admin area. Split-the-Pair private links and QR codes appear in admin orders only after payment is verified; the owner can share them with guest buyers. Shipping is ₹60 for each Tamil Nadu destination and ₹100 for each other destination; Split-the-Pair orders are charged once for each recipient address.
+
+Guest orders are not shown in `/account` and cannot be managed from account order history. Guest buyers should keep their order number and use the Coastal WhatsApp conversation for order follow-up. A return request can only be filed through the account for an order placed while signed in; guest buyers should contact Coastal on WhatsApp with their order number and opening video.
 
 The Razorpay verification and webhook routes remain for existing Razorpay records, but new checkout requests do not create Razorpay payments.
 
@@ -69,7 +71,7 @@ Return requests are available for captured orders and require a video in MP4, We
 2. Provision a production PostgreSQL database and set `DATABASE_URL` and `DIRECT_URL` in the Vercel Production environment. Use the provider's recommended pooled URL for `DATABASE_URL` application traffic, and a direct or session-mode URL for `DIRECT_URL` migrations.
 3. Configure `COASTAL_SESSION_SECRET`, `COASTAL_GIFT_LINK_SECRET`, `COASTAL_ADMIN_PASSWORD`, `COASTAL_WHATSAPP_NUMBER`, MSG91, and Cloudinary variables in Vercel Project Settings → Environment Variables. Keep secrets server-only and separate Preview/Test credentials from Production/Live credentials.
    Set `NEXT_PUBLIC_SITE_URL` to the canonical production HTTPS domain so split-gift QR codes point to the deployed store.
-4. Apply migrations from a trusted environment with both production database URLs before the first deployment and after schema changes. Prisma uses `DIRECT_URL` for migration commands:
+4. Apply migrations from a trusted environment with both production database URLs before deploying schema-dependent code, including the guest-checkout migration. Prisma uses `DIRECT_URL` for migration commands:
 
    ```powershell
    npm run db:deploy
@@ -77,9 +79,9 @@ Return requests are available for captured orders and require a video in MP4, We
 
 5. Razorpay is not required for new orders. If you still need to process existing Razorpay orders, keep their API keys and webhook configured; otherwise this step can be skipped.
 6. Configure an approved MSG91 Flow template and sender for the production account, then send and verify a test OTP. Confirm the provider's template variable matches `MSG91_OTP_VARIABLE`.
-7. Deploy, then test `/`, `/shop`, `/build-a-charm` pricing, `/dangle-studio`, `/charm-match`, `/reels`, `/blessings`, `/admin/login`, OTP login, a WhatsApp order request, admin payment confirmation, split-gift checkout/QR access after payment confirmation, wholesale application/approval and price visibility, and a return request/video review. Confirm that gift pages reveal no delivery addresses. Add the custom domain only after these checks.
+7. Deploy, then test `/`, `/shop`, `/build-a-charm` pricing, `/dangle-studio`, `/charm-match`, `/reels`, `/blessings`, `/admin/login`, guest and signed-in WhatsApp checkout, admin payment confirmation, split-gift checkout/QR access after payment confirmation, wholesale application/approval and price visibility, and an account return request/video review. Confirm that gift pages reveal no delivery addresses. Add the custom domain only after these checks.
 
-Do not accept live orders until the production database, store WhatsApp number, OTP delivery, shipping policy, and manual payment confirmation flow have all been verified. Actual OTP/video-upload end-to-end testing requires merchant credentials and cannot be completed with placeholder environment values.
+Do not accept live orders until the production database, store WhatsApp number, shipping policy, and manual payment confirmation flow have all been verified. OTP is optional for guest checkout but is required for account features; actual OTP/video-upload end-to-end testing requires merchant credentials and cannot be completed with placeholder environment values.
 
 ## Validate
 
