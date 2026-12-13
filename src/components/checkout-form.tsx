@@ -52,6 +52,7 @@ export function CheckoutForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [orderRequest, setOrderRequest] = useState<CheckoutOrder | null>(null);
+  const [whatsappOpened, setWhatsappOpened] = useState(false);
   const [checkoutKey] = useState(() => crypto.randomUUID());
   const [fullName, setFullName] = useState(customerName);
   const [phone, setPhone] = useState(customerPhone.replace("+91", ""));
@@ -100,6 +101,8 @@ export function CheckoutForm({
     event.preventDefault();
     setIsSubmitting(true);
     setMessage("");
+    const whatsappWindow = window.open("about:blank", "_blank");
+    if (whatsappWindow) whatsappWindow.opener = null;
     try {
       const normalizedPhone = phone.replace(/[\s()-]/g, "").replace(/^0/, "");
       const response = await fetch("/api/checkout/orders", {
@@ -143,6 +146,7 @@ export function CheckoutForm({
         || !result.whatsappUrl
         || !Array.isArray(result.items)
       ) {
+        whatsappWindow?.close();
         setMessage(checkoutErrors[result.error ?? ""] ?? "We couldn't save your order request. Please try again.");
         return;
       }
@@ -154,7 +158,14 @@ export function CheckoutForm({
         items: result.items,
         whatsappUrl: result.whatsappUrl,
       });
+      if (whatsappWindow && !whatsappWindow.closed) {
+        whatsappWindow.location.href = result.whatsappUrl;
+        setWhatsappOpened(true);
+      } else {
+        setMessage("Your order is saved. WhatsApp couldn't open automatically, so use the button below to message us.");
+      }
     } catch {
+      whatsappWindow?.close();
       setMessage("We couldn't connect to checkout. Please try again.");
     } finally {
       setIsSubmitting(false);
@@ -168,9 +179,9 @@ export function CheckoutForm({
         <h2>{orderRequest ? "Your order request is ready." : "Where should we send it?"}</h2>
         {orderRequest ? (
           <div className="checkout-order-success" role="status">
-            <p>Order <strong>{orderRequest.orderNumber}</strong> has been saved for <strong>{formatPrice(orderRequest.totalPaise)}</strong>. Send the message below so we can share your QR/UPI payment details.</p>
+            <p>{whatsappOpened ? "WhatsApp is open with your order details. Tap Send in WhatsApp to message us." : "Order saved. Use the button below to message us on WhatsApp."} Order <strong>{orderRequest.orderNumber}</strong> total: <strong>{formatPrice(orderRequest.totalPaise)}</strong>. We’ll reply with QR/UPI payment details.</p>
             <a className="button button-primary checkout-whatsapp-button" href={orderRequest.whatsappUrl} target="_blank" rel="noreferrer">
-              Send order on WhatsApp <span aria-hidden="true">↗</span>
+              {whatsappOpened ? "Open WhatsApp again" : "Send order on WhatsApp"} <span aria-hidden="true">↗</span>
             </a>
             <p>Your order stays unpaid until we verify your payment. You can also find it in <Link href={`/account?order=${encodeURIComponent(orderRequest.orderNumber)}`}>My orders</Link>.</p>
           </div>
@@ -236,7 +247,7 @@ export function CheckoutForm({
             </div>
             {message && <p className="checkout-message" role="alert">{message}</p>}
             <button className="button button-primary checkout-pay-button" type="submit" disabled={isLoading || isSubmitting}>
-              {isSubmitting ? "Saving your order request..." : "Create order request"}
+              {isSubmitting ? "Saving order & opening WhatsApp..." : "Checkout & open WhatsApp"}
               <span aria-hidden="true">↗</span>
             </button>
           </>
