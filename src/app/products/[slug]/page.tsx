@@ -39,7 +39,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
               sizes="(max-width: 760px) 100vw, 50vw"
               priority
             />
-            <span className="art-tag">{product.badge}</span>
+            <span className="art-tag">{product.availability === "OUT_OF_STOCK" ? "Out of stock" : product.badge}</span>
           </div>
           <div className="product-detail-copy">
             <p className="eyebrow">{product.categoryName}</p>
@@ -53,7 +53,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
                 <p>Dispatch in 5-6 days · Prepaid orders only</p>
               </div>
             </div>
-            <AddToCartButton productSlug={product.slug} />
+            <AddToCartButton productSlug={product.slug} available={product.availability === "AVAILABLE"} />
             <Link className="product-browse-link" href="/shop">Keep browsing the collection <span aria-hidden="true">→</span></Link>
             <p className="product-footnote">A small detail, a lot of personality.</p>
           </div>

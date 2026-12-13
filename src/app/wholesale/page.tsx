@@ -49,6 +49,7 @@ export default async function WholesalePage() {
                 {products.map((product) => (
                   <article className="wholesale-price-card" key={product.id}>
                     <h3>{product.name}</h3>
+                    {product.availability === "OUT_OF_STOCK" && <p className="wholesale-stock-status">Currently out of stock</p>}
                     <p>{product.description}</p>
                     {product.wholesalePrices.length ? (
                       <ul>

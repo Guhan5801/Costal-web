@@ -29,5 +29,6 @@ export async function getCatalogProducts(): Promise<Product[]> {
     imageAlt: `${product.name}, a phone charm from Coastal`,
     badge: product.badge,
     art: product.categorySlug,
+    availability: product.availability,
   }));
 }

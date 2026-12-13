@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-export function AddToCartButton({ productSlug }: { productSlug: string }) {
+export function AddToCartButton({ productSlug, available }: { productSlug: string; available: boolean }) {
   const [isPending, setIsPending] = useState(false);
   const [message, setMessage] = useState("");
   const [added, setAdded] = useState(false);
@@ -21,7 +21,9 @@ export function AddToCartButton({ productSlug }: { productSlug: string }) {
       if (!response.ok) {
         setMessage(result.error === "database_not_configured"
           ? "The cart is getting ready. Please try again later."
-          : "We couldn't add that charm right now. Please try again.");
+          : result.error === "product_unavailable"
+            ? "This charm is out of stock right now."
+            : "We couldn't add that charm right now. Please try again.");
         return;
       }
       setAdded(true);
@@ -35,8 +37,8 @@ export function AddToCartButton({ productSlug }: { productSlug: string }) {
 
   return (
     <div className="add-to-cart-wrap">
-      <button className="button button-primary add-to-cart-button" type="button" onClick={() => void addToCart()} disabled={isPending}>
-        {isPending ? "Adding your charm..." : added ? "Added to your bag" : "Add to bag"}
+      <button className="button button-primary add-to-cart-button" type="button" onClick={() => void addToCart()} disabled={isPending || !available}>
+        {!available ? "Out of stock" : isPending ? "Adding your charm..." : added ? "Added to your bag" : "Add to bag"}
         <span aria-hidden="true">{added ? "♡" : "↗"}</span>
       </button>
       {added && <a className="view-bag-link" href="/cart">View your bag</a>}

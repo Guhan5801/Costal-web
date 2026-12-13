@@ -3,15 +3,22 @@ import Link from "next/link";
 import QRCode from "qrcode";
 import { redirect } from "next/navigation";
 import { AdminNavigation } from "@/components/admin-navigation";
-import { logoutAdmin, markManualPaymentReceived } from "@/app/admin/actions";
+import { logoutAdmin, markManualPaymentReceived, updateOrderStatus } from "@/app/admin/actions";
 import { isAdminSession } from "@/lib/admin-auth";
 import { formatPrice } from "@/lib/catalog";
 import { prisma } from "@/lib/db";
+import { getAllowedOrderTransitions, isOrderStatus, ORDER_STATUS_LABELS } from "@/lib/order-lifecycle";
 import { decryptGiftToken } from "@/lib/split-gift-token";
 import { getPublicSiteOrigin } from "@/lib/site-url";
-import type { Prisma } from "@prisma/client";
+import type { OrderHistoryEvent, OrderStatus, Prisma } from "@prisma/client";
 
 export const metadata = { title: "Orders" };
+
+const PAGE_SIZE = 25;
+
+type AdminOrdersPageProps = {
+  searchParams: Promise<{ page?: string; status?: string }>;
+};
 
 function addressLines(value: Prisma.JsonValue) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
@@ -38,16 +45,69 @@ function snapshotPhone(snapshot: Prisma.JsonValue) {
   return "Phone not provided";
 }
 
-export default async function AdminOrdersPage() {
+function eventTitle(event: OrderHistoryEvent) {
+  if (event.type === "ORDER_PLACED") return "Order placed";
+  if (event.type === "PAYMENT_CONFIRMED") return "Payment confirmed";
+  if (event.type === "PAYMENT_FAILED") return "Payment attempt failed";
+  if (event.type === "RETURN_REQUESTED") return "Return requested";
+  if (event.type === "RETURN_APPROVED") return "Return approved";
+  if (event.type === "RETURN_REJECTED") return "Return rejected";
+  if (event.fromStatus && event.toStatus) {
+    return `${ORDER_STATUS_LABELS[event.fromStatus]} → ${ORDER_STATUS_LABELS[event.toStatus]}`;
+  }
+  return event.toStatus ? `Status recorded: ${ORDER_STATUS_LABELS[event.toStatus]}` : "Order status updated";
+}
+
+function ordersPageUrl(page: number, status?: OrderStatus) {
+  const query = new URLSearchParams({ page: String(page) });
+  if (status) query.set("status", status);
+  return `/admin/orders?${query.toString()}`;
+}
+
+function OrderPagination({
+  page,
+  pageCount,
+  status,
+}: {
+  page: number;
+  pageCount: number;
+  status?: OrderStatus;
+}) {
+  if (pageCount <= 1) return null;
+  return (
+    <nav className="admin-pagination" aria-label="Order pages">
+      {page > 1
+        ? <Link className="button button-outline" href={ordersPageUrl(page - 1, status)}>← Newer</Link>
+        : <span />}
+      <span>Page {page} of {pageCount}</span>
+      {page < pageCount
+        ? <Link className="button button-outline" href={ordersPageUrl(page + 1, status)}>Older →</Link>
+        : <span />}
+    </nav>
+  );
+}
+
+export default async function AdminOrdersPage({ searchParams }: AdminOrdersPageProps) {
   if (!(await isAdminSession())) redirect("/admin/login");
+  const params = await searchParams;
+  const status = params.status && isOrderStatus(params.status) ? params.status : undefined;
+  const requestedPage = Number(params.page);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const where = status ? { status } : {};
+  const totalOrders = process.env.DATABASE_URL ? await prisma.order.count({ where }) : 0;
+  const pageCount = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
   const orders = process.env.DATABASE_URL
     ? await prisma.order.findMany({
+        where,
         include: {
           items: { include: { splitGift: true }, orderBy: { id: "asc" } },
           payments: true,
+          historyEvents: { orderBy: { createdAt: "asc" } },
         },
         orderBy: { createdAt: "desc" },
-        take: 50,
+        skip: (currentPage - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
       })
     : [];
   const giftCodes = new Map<string, { url: string; qrCode: string }>();
@@ -75,12 +135,32 @@ export default async function AdminOrdersPage() {
       <AdminNavigation />
       <div className="admin-content">
         <div className="admin-heading">
-          <div><p className="eyebrow">Pack with care</p><h1>Customer orders</h1><p>Recent requests, payment status, and delivery details.</p></div>
+          <div><p className="eyebrow">Pack with care</p><h1>Customer orders</h1><p>All orders, payment updates, returns, and delivery status history.</p></div>
         </div>
+        {process.env.DATABASE_URL && (
+          <div className="admin-order-tools">
+            <form className="admin-order-filter" method="get">
+              <label htmlFor="order-status-filter">Filter by status</label>
+              <select id="order-status-filter" name="status" defaultValue={status ?? ""}>
+                <option value="">All statuses</option>
+                {Object.entries(ORDER_STATUS_LABELS).map(([value, label]) => (
+                  <option value={value} key={value}>{label}</option>
+                ))}
+              </select>
+              <button className="button button-outline" type="submit">Apply</button>
+            </form>
+            <p>{totalOrders} {totalOrders === 1 ? "order" : "orders"}{status ? ` · ${ORDER_STATUS_LABELS[status]}` : " · All statuses"}</p>
+          </div>
+        )}
+        <OrderPagination page={currentPage} pageCount={pageCount} status={status} />
         {orders.length ? (
           <div className="admin-order-list">
             {orders.map((order) => {
               const manualPayment = order.payments.find((payment) => payment.provider === "MANUAL_WHATSAPP");
+              const priorRefundStatus = [...order.historyEvents].reverse().find(
+                (event) => event.type === "STATUS_CHANGED" && event.toStatus === "REFUND_REQUESTED",
+              )?.fromStatus;
+              const allowedTransitions = getAllowedOrderTransitions(order.status, order.paymentStatus, priorRefundStatus);
               return (
                 <article className="admin-panel admin-order-card" key={order.id}>
                   <header className="admin-order-header">
@@ -132,6 +212,36 @@ export default async function AdminOrdersPage() {
                       <button className="button button-outline" type="submit">Mark payment received</button>
                     </form>
                   )}
+                  {allowedTransitions.length > 0 && (
+                    <form className="admin-order-status-form" action={updateOrderStatus}>
+                      <input type="hidden" name="orderId" value={order.id} />
+                      <label htmlFor={`order-status-${order.id}`}>Update order status</label>
+                      <select id={`order-status-${order.id}`} name="status" required defaultValue="">
+                        <option value="" disabled>Choose next status</option>
+                        {allowedTransitions.map((nextStatus) => (
+                          <option value={nextStatus} key={nextStatus}>{ORDER_STATUS_LABELS[nextStatus]}</option>
+                        ))}
+                      </select>
+                      <input name="note" maxLength={500} placeholder="Optional note for the order history" aria-label="Optional order history note" />
+                      <button className="button button-outline" type="submit">Save status</button>
+                    </form>
+                  )}
+                  <details className="admin-order-history">
+                    <summary>Order activity ({order.historyEvents.length})</summary>
+                    {order.historyEvents.length ? (
+                      <ol>
+                        {order.historyEvents.map((event) => (
+                          <li key={event.id}>
+                            <div>
+                              <strong>{eventTitle(event)}</strong>
+                              <span>{event.actor.toLowerCase()} · {event.createdAt.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}</span>
+                            </div>
+                            {event.note && <p>{event.note}</p>}
+                          </li>
+                        ))}
+                      </ol>
+                    ) : <p>No activity recorded.</p>}
+                  </details>
                 </article>
               );
             })}
@@ -139,6 +249,7 @@ export default async function AdminOrdersPage() {
         ) : (
           <div className="admin-panel inventory-empty">{process.env.DATABASE_URL ? "No customer orders yet." : "Connect the store database to view orders."}</div>
         )}
+        <OrderPagination page={currentPage} pageCount={pageCount} status={status} />
       </div>
     </main>
   );

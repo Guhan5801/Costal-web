@@ -15,7 +15,11 @@ async function findOwnedItem(itemId: string) {
       id: itemId,
       cart: identity.customerId ? { userId: identity.customerId } : { sessionKey: identity.sessionKey },
     },
-    select: { id: true },
+    select: {
+      id: true,
+      quantity: true,
+      product: { select: { published: true, availability: true } },
+    },
   });
 }
 
@@ -27,6 +31,12 @@ export async function PATCH(request: Request, context: CartItemRouteContext) {
   if (!parsed.success) return NextResponse.json({ error: "invalid_quantity" }, { status: 400 });
   const item = await findOwnedItem(z.string().cuid().safeParse(itemId).success ? itemId : "");
   if (!item) return NextResponse.json({ error: "cart_item_not_found" }, { status: 404 });
+  if (
+    parsed.data.quantity > item.quantity
+    && (!item.product.published || item.product.availability !== "AVAILABLE")
+  ) {
+    return NextResponse.json({ error: "product_unavailable" }, { status: 409 });
+  }
   await prisma.cartItem.update({ where: { id: item.id }, data: { quantity: parsed.data.quantity } });
   return NextResponse.json({ ok: true });
 }

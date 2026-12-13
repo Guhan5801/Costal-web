@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { recordRazorpayPaymentCapture } from "@/lib/order-history";
 import { verifyWebhookSignature } from "@/lib/razorpay";
 
 const eventSchema = z.object({
@@ -70,18 +71,19 @@ export async function POST(request: Request) {
       if (claimed.count !== 1) return false;
 
       if (isCaptured) {
-        await transaction.payment.update({
-          where: { id: payment.id },
-          data: { status: "CAPTURED", razorpayPaymentId: paymentEntity.id },
-        });
-        await transaction.order.update({
-          where: { id: payment.orderId },
-          data: { status: "CONFIRMED", paymentStatus: "CAPTURED" },
-        });
+        await recordRazorpayPaymentCapture(transaction, payment.id, payment.orderId, paymentEntity.id);
       } else {
         await transaction.payment.updateMany({
-          where: { id: payment.id, status: { not: "CAPTURED" } },
+          where: { id: payment.id, status: { in: ["CREATED", "AUTHORIZED", "FAILED"] } },
           data: { status: "FAILED" },
+        });
+        await transaction.orderHistoryEvent.create({
+          data: {
+            orderId: payment.orderId,
+            type: "PAYMENT_FAILED",
+            actor: "SYSTEM",
+            note: "Razorpay payment attempt failed.",
+          },
         });
       }
       return true;

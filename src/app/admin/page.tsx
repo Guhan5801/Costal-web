@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createProduct, deleteProduct, logoutAdmin, updateProduct } from "@/app/admin/actions";
+import {
+  createProduct,
+  logoutAdmin,
+  setProductAvailability,
+  setProductPublished,
+  updateProduct,
+} from "@/app/admin/actions";
 import { categories } from "@/lib/catalog";
 import { isAdminSession } from "@/lib/admin-auth";
 import { prisma } from "@/lib/db";
@@ -51,7 +57,7 @@ export default async function AdminPage() {
             <section className="admin-stat-row">
               <article className="admin-stat-card"><span>Products</span><strong>{inventory.length}</strong></article>
               <article className="admin-stat-card"><span>Published</span><strong>{inventory.filter((item) => item.published).length}</strong></article>
-              <article className="admin-stat-card"><span>Product groups</span><strong>{categories.length}</strong></article>
+              <article className="admin-stat-card"><span>Out of stock</span><strong>{inventory.filter((item) => item.availability === "OUT_OF_STOCK").length}</strong></article>
             </section>
             <div className="admin-columns">
               <section className="admin-panel">
@@ -100,6 +106,9 @@ export default async function AdminPage() {
                           <span><strong>{product.name}</strong><small>{product.categorySlug.replaceAll("-", " ")}</small></span>
                         </div>
                         <span className="inventory-price">₹{Math.round(product.retailPricePaise / 100)}</span>
+                        <span className={`inventory-status ${product.availability === "AVAILABLE" ? "inventory-status-available" : "inventory-status-out"}`}>
+                          {product.published ? "Published" : "Archived"} · {product.availability === "AVAILABLE" ? "Available" : "Out of stock"}
+                        </span>
                         <details className="inventory-edit">
                           <summary aria-label={`Edit ${product.name}`}>Edit</summary>
                           <form action={updateProduct} className="admin-form">
@@ -125,10 +134,22 @@ export default async function AdminPage() {
                             <button className="button button-outline" type="submit">Save changes</button>
                           </form>
                         </details>
-                        <form action={deleteProduct}>
-                          <input type="hidden" name="productId" value={product.id} />
-                          <button className="delete-product" type="submit" aria-label={`Delete ${product.name}`}>×</button>
-                        </form>
+                        <div className="inventory-actions">
+                          <form action={setProductAvailability}>
+                            <input type="hidden" name="productId" value={product.id} />
+                            <input type="hidden" name="availability" value={product.availability === "AVAILABLE" ? "OUT_OF_STOCK" : "AVAILABLE"} />
+                            <button className="button button-outline" type="submit">
+                              {product.availability === "AVAILABLE" ? "Mark out of stock" : "Mark available"}
+                            </button>
+                          </form>
+                          <form action={setProductPublished}>
+                            <input type="hidden" name="productId" value={product.id} />
+                            <input type="hidden" name="published" value={product.published ? "false" : "true"} />
+                            <button className="button button-outline" type="submit">
+                              {product.published ? "Archive" : "Restore"}
+                            </button>
+                          </form>
+                        </div>
                       </li>
                     ))}
                   </ul>

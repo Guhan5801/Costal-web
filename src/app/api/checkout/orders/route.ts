@@ -30,6 +30,8 @@ const checkoutSchema = z.object({
   }).optional(),
 });
 
+class CheckoutInventoryConflictError extends Error {}
+
 function orderNumber() {
   return `CST${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString("hex").toUpperCase()}`;
 }
@@ -104,6 +106,7 @@ export async function POST(request: Request) {
     });
     const purchasableItems = cart?.items.filter((item) =>
       item.product.published
+      && item.product.availability === "AVAILABLE"
       && (item.product.categorySlug !== "cartoon-and-fan" || item.product.licenseVerified),
     ) ?? [];
     if (!cart || !purchasableItems.length) return NextResponse.json({ error: "cart_empty" }, { status: 400 });
@@ -136,6 +139,17 @@ export async function POST(request: Request) {
 
     try {
       order = await prisma.$transaction(async (transaction) => {
+        const productIds = [...new Set(purchasableItems.map((item) => item.productId))];
+        const availableProductCount = await transaction.product.count({
+          where: {
+            id: { in: productIds },
+            published: true,
+            availability: "AVAILABLE",
+            OR: [{ categorySlug: { not: "cartoon-and-fan" } }, { licenseVerified: true }],
+          },
+        });
+        if (availableProductCount !== productIds.length) throw new CheckoutInventoryConflictError();
+
         const createdOrder = await transaction.order.create({
           data: {
             ...(customer ? { userId: customer.id } : { guestSessionKeyHash }),
@@ -188,16 +202,29 @@ export async function POST(request: Request) {
           },
           include: { payments: true, items: true },
         });
+        await transaction.orderHistoryEvent.create({
+          data: {
+            orderId: createdOrder.id,
+            type: "ORDER_PLACED",
+            toStatus: "PENDING_PAYMENT",
+            actor: "CUSTOMER",
+          },
+        });
         await transaction.cartItem.deleteMany({
           where: { cartId: cart.id, id: { in: purchasableItems.map((item) => item.id) } },
         });
         return createdOrder;
-      });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
+      const inventoryConflict = error instanceof CheckoutInventoryConflictError
+        || error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
       const existing = await prisma.order.findUnique({
         where: { checkoutKey },
         include: { payments: true, items: true },
       });
+      if (!existing && inventoryConflict) {
+        return NextResponse.json({ error: "cart_contains_unavailable_items" }, { status: 409 });
+      }
       if (!existing) throw error;
       if (!ownsOrder(existing)) {
         return NextResponse.json({ error: "checkout_key_conflict" }, { status: 409 });

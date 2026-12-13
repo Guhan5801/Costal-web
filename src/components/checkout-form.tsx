@@ -16,6 +16,7 @@ type CartItem = OrderSummaryItem & {
   slug: string;
   categorySlug: string;
   image: string;
+  available: boolean;
 };
 
 type CartSummary = {
@@ -98,6 +99,7 @@ export function CheckoutForm({
   const summaryItems = orderRequest?.items ?? cart?.items ?? [];
   const pairItems = cart?.items.filter((item) => item.categorySlug === "pairs-and-bff") ?? [];
   const canSplitPair = pairItems.length === 1 && pairItems[0].quantity === 1;
+  const hasUnavailableItems = cart?.items.some((item) => !item.available) ?? false;
 
   async function createOrderRequest(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -254,8 +256,13 @@ export function CheckoutForm({
               <span aria-hidden="true">♡</span>
               <p><strong>Prepaid only</strong><br />Message us for QR/UPI payment details. Orders are confirmed after payment is verified; no cash on delivery.</p>
             </div>
+            {hasUnavailableItems && (
+              <p className="checkout-message" role="alert">
+                A charm in your bag is out of stock. <Link href="/cart">Return to your bag</Link> and remove it before placing the order.
+              </p>
+            )}
             {message && <p className="checkout-message" role="alert">{message}</p>}
-            <button className="button button-primary checkout-pay-button" type="submit" disabled={isLoading || isSubmitting}>
+            <button className="button button-primary checkout-pay-button" type="submit" disabled={isLoading || isSubmitting || hasUnavailableItems}>
               {isSubmitting ? "Saving order & opening WhatsApp..." : "Checkout & open WhatsApp"}
               <span aria-hidden="true">↗</span>
             </button>

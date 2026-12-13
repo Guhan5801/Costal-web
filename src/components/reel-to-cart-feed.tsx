@@ -19,7 +19,10 @@ export function ReelToCartFeed({ products }: { products: Product[] }) {
         body: JSON.stringify({ productSlug: product.slug }),
       });
       if (!response.ok) {
-        setStatus("We couldn’t add that charm right now. Please try again.");
+        const result = await response.json() as { error?: string };
+        setStatus(result.error === "product_unavailable"
+          ? `${product.name} is no longer available.`
+          : "We couldn’t add that charm right now. Please try again.");
         return;
       }
       setStatus(`${product.name} is in your bag.`);
@@ -40,11 +43,15 @@ export function ReelToCartFeed({ products }: { products: Product[] }) {
               <Image src={product.image} alt={`${product.name} phone charm artwork`} fill sizes="(max-width: 700px) 85vw, 360px" />
             </div>
             <div className="reel-caption">
-              <div><h2>{product.name}</h2><p>{product.description}</p></div>
+              <div>
+                <h2>{product.name}</h2>
+                {product.availability === "OUT_OF_STOCK" && <p className="reel-stock-status">Out of stock</p>}
+                <p>{product.description}</p>
+              </div>
               <div className="reel-actions">
                 <Link className="button button-light" href={`/products/${product.slug}`}>Details</Link>
-                <button className="button button-primary" type="button" disabled={addingSlug === product.slug} onClick={() => void addToBag(product)}>
-                  {addingSlug === product.slug ? "Adding..." : "Buy this charm"}
+                <button className="button button-primary" type="button" disabled={addingSlug === product.slug || product.availability === "OUT_OF_STOCK"} onClick={() => void addToBag(product)}>
+                  {product.availability === "OUT_OF_STOCK" ? "Out of stock" : addingSlug === product.slug ? "Adding..." : "Buy this charm"}
                 </button>
               </div>
             </div>

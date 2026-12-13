@@ -28,12 +28,6 @@ export async function GET() {
     where: identity.customerId ? { userId: identity.customerId } : { sessionKey: identity.sessionKey },
     include: {
       items: {
-        where: {
-          product: {
-            published: true,
-            OR: [{ categorySlug: { not: "cartoon-and-fan" } }, { licenseVerified: true }],
-          },
-        },
         include: { product: true, variant: true },
         orderBy: { createdAt: "desc" },
       },
@@ -58,6 +52,15 @@ export async function GET() {
       variant: item.product.slug === "build-a-charm" && item.configuration
         ? getBuildCharmSummary(item.configuration)
         : item.variant?.label ?? null,
+      available: item.product.published
+        && item.product.availability === "AVAILABLE"
+        && (item.product.categorySlug !== "cartoon-and-fan" || item.product.licenseVerified),
+      unavailableReason: !item.product.published
+        || (item.product.categorySlug === "cartoon-and-fan" && !item.product.licenseVerified)
+        ? "NO_LONGER_AVAILABLE"
+        : item.product.availability === "OUT_OF_STOCK"
+          ? "OUT_OF_STOCK"
+          : null,
     })) ?? [],
   });
 }
@@ -80,6 +83,7 @@ export async function POST(request: Request) {
     where: {
       slug: parsed.data.productSlug,
       published: true,
+      availability: "AVAILABLE",
       OR: [{ categorySlug: { not: "cartoon-and-fan" } }, { licenseVerified: true }],
     },
     select: { id: true },

@@ -13,10 +13,13 @@ type CartItem = {
   quantity: number;
   unitPricePaise: number;
   variant: string | null;
+  available: boolean;
+  unavailableReason: "OUT_OF_STOCK" | "NO_LONGER_AVAILABLE" | null;
 };
 
 const itemErrorMessages: Record<string, string> = {
   database_not_configured: "Your bag is ready, but the store database isn't connected yet.",
+  product_unavailable: "That charm is out of stock. Remove it or reduce its quantity before continuing.",
 };
 
 export function CartView() {
@@ -66,6 +69,7 @@ export function CartView() {
     () => items.reduce((total, item) => total + item.unitPricePaise * item.quantity, 0),
     [items],
   );
+  const hasUnavailableItems = items.some((item) => !item.available);
 
   async function updateItem(item: CartItem, quantity: number) {
     setBusyItem(item.id);
@@ -107,11 +111,16 @@ export function CartView() {
             <div className="cart-line-main">
               <Link className="cart-line-name" href={item.slug === "build-a-charm" ? "/build-a-charm" : `/products/${item.slug}`}>{item.name}</Link>
               {item.variant && <p className="cart-line-variant">{item.variant}</p>}
+              {!item.available && (
+                <p className="cart-line-unavailable" role="status">
+                  {item.unavailableReason === "OUT_OF_STOCK" ? "Out of stock" : "No longer available"} · remove this charm to continue
+                </p>
+              )}
               <p className="cart-line-price">{formatPrice(item.unitPricePaise)}</p>
               <div className="cart-quantity">
                 <button type="button" aria-label={`Remove one ${item.name}`} disabled={busyItem === item.id} onClick={() => void updateItem(item, item.quantity - 1)}>−</button>
                 <span aria-label={`${item.quantity} in bag`}>{item.quantity}</span>
-                <button type="button" aria-label={`Add one ${item.name}`} disabled={busyItem === item.id || item.quantity >= 20} onClick={() => void updateItem(item, item.quantity + 1)}>+</button>
+                <button type="button" aria-label={`Add one ${item.name}`} disabled={busyItem === item.id || item.quantity >= 20 || !item.available} onClick={() => void updateItem(item, item.quantity + 1)}>+</button>
               </div>
             </div>
             <div className="cart-line-total">
@@ -136,9 +145,9 @@ export function CartView() {
           <div className="summary-row"><span>Shipping</span><strong>At checkout</strong></div>
           <p className="summary-shipping-note">₹60 per Tamil Nadu address; ₹100 per other address.</p>
           <div className="summary-total"><span>Items subtotal</span><strong>{formatPrice(subtotal)}</strong></div>
-          <Link className="button button-primary cart-checkout" href="/checkout">
-            Continue to checkout <span aria-hidden="true">↗</span>
-          </Link>
+          {hasUnavailableItems
+            ? <p className="cart-checkout-unavailable" role="alert">Remove out-of-stock charms to continue to checkout.</p>
+            : <Link className="button button-primary cart-checkout" href="/checkout">Continue to checkout <span aria-hidden="true">↗</span></Link>}
           <p className="prepaid-note"><span aria-hidden="true">♡</span> Prepaid only · No cash on delivery</p>
           <p className="dispatch-note">Dispatch in 5-6 days</p>
         </aside>

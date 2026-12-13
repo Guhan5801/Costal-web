@@ -22,7 +22,7 @@ export function ProductCard({
           priority={priority}
           sizes="(max-width: 560px) 50vw, (max-width: 900px) 33vw, 25vw"
         />
-        <span className="product-badge">{product.badge}</span>
+        <span className="product-badge">{product.availability === "OUT_OF_STOCK" ? "Out of stock" : product.badge}</span>
         <span className="product-view" aria-hidden="true">↗</span>
       </Link>
       <div className="product-card-info">

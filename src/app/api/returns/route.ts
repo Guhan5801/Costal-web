@@ -84,14 +84,25 @@ export async function POST(request: Request) {
   }
 
   try {
-    const returnRequest = await prisma.returnRequest.create({
-      data: {
-        orderId: order.id,
-        reason: parsed.data.reason,
-        openingVideoPublicId: uploaded.publicId,
-        openingVideoFormat: uploaded.format,
-      },
-      select: { id: true, status: true },
+    const returnRequest = await prisma.$transaction(async (transaction) => {
+      const requestRecord = await transaction.returnRequest.create({
+        data: {
+          orderId: order.id,
+          reason: parsed.data.reason,
+          openingVideoPublicId: uploaded.publicId,
+          openingVideoFormat: uploaded.format,
+        },
+        select: { id: true, status: true },
+      });
+      await transaction.orderHistoryEvent.create({
+        data: {
+          orderId: order.id,
+          type: "RETURN_REQUESTED",
+          actor: "CUSTOMER",
+          note: "Opening video and return request submitted.",
+        },
+      });
+      return requestRecord;
     });
     return NextResponse.json({ ok: true, ...returnRequest }, { status: 201 });
   } catch (error) {

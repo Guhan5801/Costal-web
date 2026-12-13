@@ -12,7 +12,7 @@ import { formatPrice } from "@/lib/catalog";
 
 type Quote = { unitPricePaise: number; summary: string };
 
-export function BuildACharmBuilder() {
+export function BuildACharmBuilder({ available }: { available: boolean }) {
   const router = useRouter();
   const [configuration, setConfiguration] = useState<BuildCharmConfiguration>({
     strap: "basic",
@@ -65,6 +65,8 @@ export function BuildACharmBuilder() {
         const result = await response.json() as { error?: string };
         setMessage(result.error === "database_not_configured"
           ? "The charm studio is ready, but checkout needs the store database connected."
+          : result.error === "product_unavailable"
+            ? "Build-a-Charm is out of stock right now."
           : "We couldn’t add this charm just now. Please try again.");
         return;
       }
@@ -168,9 +170,10 @@ export function BuildACharmBuilder() {
         <p className="builder-price-line" aria-live="polite">
           {quote ? <>Your charm <strong>{formatPrice(quote.unitPricePaise)}</strong></> : "Calculating your charm..."}
         </p>
+        {!available && <p className="form-message" role="status">Build-a-Charm is currently out of stock.</p>}
         {message && <p className="form-message" role="alert">{message}</p>}
-        <button className="button button-primary builder-add-button" type="button" disabled={!quote || isAdding} onClick={() => void addToBag()}>
-          {isAdding ? "Adding your charm..." : "Add your charm to bag"} <span aria-hidden="true">↗</span>
+        <button className="button button-primary builder-add-button" type="button" disabled={!available || !quote || isAdding} onClick={() => void addToBag()}>
+          {!available ? "Out of stock" : isAdding ? "Adding your charm..." : "Add your charm to bag"} <span aria-hidden="true">↗</span>
         </button>
         <p className="builder-dispatch-note">Dispatch in 5-6 days · prepaid only</p>
       </section>

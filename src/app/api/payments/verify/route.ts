@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireCustomer } from "@/lib/customer-auth";
 import { isSameOriginRequest } from "@/lib/http";
+import { recordRazorpayPaymentCapture } from "@/lib/order-history";
 import { fetchRazorpayPayment, verifyCheckoutSignature } from "@/lib/razorpay";
 
 const verifySchema = z.object({
@@ -33,6 +34,9 @@ export async function POST(request: Request) {
     include: { order: true },
   });
   if (!payment) return NextResponse.json({ error: "payment_not_found" }, { status: 404 });
+  if (payment.status === "REFUNDED" || payment.order.paymentStatus === "REFUNDED") {
+    return NextResponse.json({ error: "payment_already_refunded" }, { status: 409 });
+  }
 
   const gatewayPayment = await fetchRazorpayPayment(razorpay_payment_id);
   if (
@@ -46,15 +50,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, status: gatewayPayment.status, orderNumber }, { status: 202 });
   }
 
-  await prisma.$transaction([
-    prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "CAPTURED", razorpayPaymentId: razorpay_payment_id },
-    }),
-    prisma.order.update({
-      where: { id: payment.orderId },
-      data: { status: "CONFIRMED", paymentStatus: "CAPTURED" },
-    }),
-  ]);
+  await prisma.$transaction((transaction) =>
+    recordRazorpayPaymentCapture(transaction, payment.id, payment.orderId, razorpay_payment_id),
+  );
   return NextResponse.json({ ok: true, status: "captured", orderNumber });
 }

@@ -5,6 +5,8 @@ export type Category = {
   symbol: string;
 };
 
+export type ProductAvailability = "AVAILABLE" | "OUT_OF_STOCK";
+
 export type Product = {
   slug: string;
   name: string;
@@ -16,6 +18,7 @@ export type Product = {
   imageAlt: string;
   badge: string;
   art: string;
+  availability: ProductAvailability;
 };
 
 export const categories: Category[] = [
@@ -27,7 +30,7 @@ export const categories: Category[] = [
   { slug: "stickies", name: "Stickies", theme: "lilac", symbol: "✧" },
 ];
 
-export const products: Product[] = [
+const sampleProducts: Omit<Product, "availability">[] = [
   {
     slug: "berry-besties",
     name: "Berry Besties",
@@ -161,6 +164,11 @@ export const products: Product[] = [
     art: "stars",
   },
 ];
+
+export const products: Product[] = sampleProducts.map((product) => ({
+  ...product,
+  availability: "AVAILABLE",
+}));
 
 export function formatPrice(pricePaise: number) {
   return new Intl.NumberFormat("en-IN", {

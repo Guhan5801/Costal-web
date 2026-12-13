@@ -8,6 +8,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/admin-auth";
 import { CategorySlug } from "@/lib/product-validation";
+import { getAllowedOrderTransitions, ORDER_STATUSES } from "@/lib/order-lifecycle";
 
 const ADMIN_COOKIE = "coastal_admin";
 const SESSION_TTL_SECONDS = 60 * 60 * 8;
@@ -161,6 +162,7 @@ export async function createProduct(formData: FormData) {
         retailPricePaise: Math.round(values.price * 100),
         badge: values.badge,
         image,
+        availability: "AVAILABLE",
         licenseVerified: values.licenseVerified,
         published: true,
       },
@@ -177,6 +179,7 @@ export async function createProduct(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/shop");
   revalidatePath("/admin");
+  revalidatePath("/wholesale");
 }
 
 export async function updateProduct(formData: FormData) {
@@ -226,14 +229,55 @@ export async function updateProduct(formData: FormData) {
   revalidatePath("/admin");
 }
 
-export async function deleteProduct(formData: FormData) {
+export async function setProductAvailability(formData: FormData) {
   await requireAdmin();
-  const productId = z.string().cuid().parse(formData.get("productId"));
+  const values = z.object({
+    productId: z.string().cuid(),
+    availability: z.enum(["AVAILABLE", "OUT_OF_STOCK"]),
+  }).parse({
+    productId: formData.get("productId"),
+    availability: formData.get("availability"),
+  });
   await prisma.$transaction(async (transaction) => {
-    const product = await transaction.product.delete({ where: { id: productId } });
+    const product = await transaction.product.update({
+      where: { id: values.productId },
+      data: { availability: values.availability },
+      select: { id: true, slug: true, name: true, availability: true },
+    });
     await transaction.adminAuditLog.create({
       data: {
-        action: "PRODUCT_DELETED",
+        action: `PRODUCT_AVAILABILITY_${product.availability}`,
+        entity: "Product",
+        entityId: product.id,
+        metadata: { slug: product.slug, name: product.name, availability: product.availability },
+      },
+    });
+  });
+  revalidatePath("/");
+  revalidatePath("/shop");
+  revalidatePath("/admin");
+  revalidatePath("/wholesale");
+}
+
+export async function setProductPublished(formData: FormData) {
+  await requireAdmin();
+  const values = z.object({
+    productId: z.string().cuid(),
+    published: z.enum(["true", "false"]),
+  }).parse({
+    productId: formData.get("productId"),
+    published: formData.get("published"),
+  });
+  const published = values.published === "true";
+  await prisma.$transaction(async (transaction) => {
+    const product = await transaction.product.update({
+      where: { id: values.productId },
+      data: { published },
+      select: { id: true, slug: true, name: true },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: published ? "PRODUCT_RESTORED" : "PRODUCT_ARCHIVED",
         entity: "Product",
         entityId: product.id,
         metadata: { slug: product.slug, name: product.name },
@@ -243,6 +287,7 @@ export async function deleteProduct(formData: FormData) {
   revalidatePath("/");
   revalidatePath("/shop");
   revalidatePath("/admin");
+  revalidatePath("/wholesale");
 }
 
 export async function reviewWholesaleApplication(formData: FormData) {
@@ -355,11 +400,24 @@ export async function reviewReturnRequest(formData: FormData) {
     decision: formData.get("decision"),
   });
   await prisma.$transaction(async (transaction) => {
+    const request = await transaction.returnRequest.findUnique({
+      where: { id: values.requestId },
+      select: { orderId: true },
+    });
+    if (!request) throw new Error("Return request not found.");
     const reviewed = await transaction.returnRequest.updateMany({
       where: { id: values.requestId, status: "SUBMITTED" },
       data: { status: values.decision, reviewedAt: new Date() },
     });
     if (reviewed.count !== 1) throw new Error("Only submitted return requests can be reviewed.");
+    await transaction.orderHistoryEvent.create({
+      data: {
+        orderId: request.orderId,
+        type: values.decision === "APPROVED" ? "RETURN_APPROVED" : "RETURN_REJECTED",
+        actor: "OWNER",
+        note: `Return request ${values.decision.toLowerCase()}.`,
+      },
+    });
     await transaction.adminAuditLog.create({
       data: {
         action: `RETURN_REQUEST_${values.decision}`,
@@ -402,12 +460,97 @@ export async function markManualPaymentReceived(formData: FormData) {
     if (updatedPayment.count !== 1 || updatedOrder.count !== 1) {
       throw new Error("This order's payment status changed. Refresh and review the order again.");
     }
+    await transaction.orderHistoryEvent.create({
+      data: {
+        orderId: order.id,
+        type: "PAYMENT_CONFIRMED",
+        fromStatus: "PENDING_PAYMENT",
+        toStatus: "CONFIRMED",
+        actor: "OWNER",
+        note: "Manual payment verified by the owner.",
+      },
+    });
     await transaction.adminAuditLog.create({
       data: {
         action: "MANUAL_PAYMENT_CONFIRMED",
         entity: "Order",
         entityId: order.id,
         metadata: { orderNumber: order.orderNumber, amountPaise: payment.amountPaise },
+      },
+    });
+  });
+  revalidatePath("/admin/orders");
+  revalidatePath("/account");
+}
+
+export async function updateOrderStatus(formData: FormData) {
+  await requireAdmin();
+  const values = z.object({
+    orderId: z.string().cuid(),
+    status: z.enum(ORDER_STATUSES),
+    note: z.string().trim().max(500).optional().default(""),
+  }).parse({
+    orderId: formData.get("orderId"),
+    status: formData.get("status"),
+    note: formData.get("note"),
+  });
+
+  await prisma.$transaction(async (transaction) => {
+    const order = await transaction.order.findUnique({
+      where: { id: values.orderId },
+      include: {
+        historyEvents: {
+          where: { type: "STATUS_CHANGED", toStatus: "REFUND_REQUESTED" },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+        },
+      },
+    });
+    if (!order) throw new Error("Order not found.");
+    const previousStatus = order.historyEvents[0]?.fromStatus;
+    const allowedStatuses = getAllowedOrderTransitions(order.status, order.paymentStatus, previousStatus);
+    if (!allowedStatuses.includes(values.status)) {
+      throw new Error("That order status change is not allowed. Refresh the order and try again.");
+    }
+
+    if (values.status === "REFUNDED") {
+      const refundedPayment = await transaction.payment.updateMany({
+        where: { orderId: order.id, status: "CAPTURED" },
+        data: { status: "REFUNDED" },
+      });
+      if (refundedPayment.count === 0) {
+        throw new Error("No captured payment is available to mark as refunded.");
+      }
+    }
+    const updated = await transaction.order.updateMany({
+      where: { id: order.id, status: order.status, paymentStatus: order.paymentStatus },
+      data: {
+        status: values.status,
+        ...(values.status === "REFUNDED" ? { paymentStatus: "REFUNDED" } : {}),
+      },
+    });
+    if (updated.count !== 1) throw new Error("This order changed. Refresh and try again.");
+    await transaction.orderHistoryEvent.create({
+      data: {
+        orderId: order.id,
+        type: "STATUS_CHANGED",
+        fromStatus: order.status,
+        toStatus: values.status,
+        actor: "OWNER",
+        note: values.note || null,
+      },
+    });
+    await transaction.adminAuditLog.create({
+      data: {
+        action: `ORDER_STATUS_${values.status}`,
+        entity: "Order",
+        entityId: order.id,
+        metadata: {
+          orderNumber: order.orderNumber,
+          fromStatus: order.status,
+          toStatus: values.status,
+          note: values.note || null,
+        },
       },
     });
   });
