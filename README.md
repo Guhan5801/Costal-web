@@ -67,7 +67,7 @@ Return requests are available for captured orders and require a video in MP4, We
 
 ## Vercel deployment
 
-1. Import the repository into Vercel and keep the repository root as the project root. Vercel can use the existing Next.js build configuration; migrations are not run automatically during the build.
+1. Import the repository into Vercel and keep the repository root as the project root. Vercel can use the existing Next.js build configuration; the install step runs `prisma generate` to build the Prisma Client. Migrations are not run automatically during the build.
 2. Provision a production PostgreSQL database and set `DATABASE_URL` and `DIRECT_URL` in the Vercel Production environment. Use the provider's recommended pooled URL for `DATABASE_URL` application traffic, and a direct or session-mode URL for `DIRECT_URL` migrations.
 3. Configure `COASTAL_SESSION_SECRET`, `COASTAL_GIFT_LINK_SECRET`, `COASTAL_ADMIN_PASSWORD`, `COASTAL_WHATSAPP_NUMBER`, MSG91, and Cloudinary variables in Vercel Project Settings → Environment Variables. Keep secrets server-only and separate Preview/Test credentials from Production/Live credentials.
    Set `NEXT_PUBLIC_SITE_URL` to the canonical production HTTPS domain so split-gift QR codes point to the deployed store.
