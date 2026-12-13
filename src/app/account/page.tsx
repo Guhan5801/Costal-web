@@ -36,6 +36,14 @@ function snapshotVariant(snapshot: Prisma.JsonValue) {
   return null;
 }
 
+function snapshotImage(snapshot: Prisma.JsonValue) {
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) && "image" in snapshot) {
+    const image = snapshot.image;
+    if (typeof image === "string") return image;
+  }
+  return null;
+}
+
 const orderStatusLabel: Record<string, string> = {
   PENDING_PAYMENT: "Payment pending",
   CONFIRMED: "Confirmed",
@@ -145,6 +153,7 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                       name: snapshotName(item.productSnapshot),
                       quantity: item.quantity,
                       unitPricePaise: item.unitPricePaise,
+                      imageUrl: snapshotImage(item.productSnapshot),
                     })),
                   )
                   : null;

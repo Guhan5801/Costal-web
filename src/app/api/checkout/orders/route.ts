@@ -42,6 +42,14 @@ function snapshotName(snapshot: Prisma.JsonValue) {
   return "Coastal charm";
 }
 
+function snapshotImage(snapshot: Prisma.JsonValue) {
+  if (snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) && "image" in snapshot) {
+    const image = snapshot.image;
+    if (typeof image === "string") return image;
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   if (!(await isSameOriginRequest(request))) {
     return NextResponse.json({ error: "invalid_origin" }, { status: 403 });
@@ -212,6 +220,12 @@ export async function POST(request: Request) {
     quantity: item.quantity,
     unitPricePaise: item.unitPricePaise,
   }));
+  const whatsappItems = order.items.map((item) => ({
+    name: snapshotName(item.productSnapshot),
+    quantity: item.quantity,
+    unitPricePaise: item.unitPricePaise,
+    imageUrl: snapshotImage(item.productSnapshot),
+  }));
 
   return NextResponse.json({
     orderNumber: order.orderNumber,
@@ -225,7 +239,7 @@ export async function POST(request: Request) {
       order.subtotalPaise,
       order.shippingPaise,
       order.totalPaise,
-      items,
+      whatsappItems,
     ),
   });
 }
